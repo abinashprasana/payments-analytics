@@ -1,43 +1,56 @@
 # Design tokens live here rather than in injected CSS wherever Streamlit exposes
-# them natively. Native theming reaches widget chrome that CSS cannot, and it
-# removes the !important overrides that used to fight the framework.
+# them natively. Native theming reaches widget chrome that CSS cannot.
 # Values mirror site/src/app/globals.css :root.
 
 [theme]
 base = "dark"
-primaryColor = "#72D5EE"
-backgroundColor = "#0B0E12"
-secondaryBackgroundColor = "#161C24"
-textColor = "#F2F5F7"
-linkColor = "#72D5EE"
-linkUnderline = false
-borderColor = "#3A4045"
-dataframeBorderColor = "#3A4045"
-dataframeHeaderBackgroundColor = "#11161C"
-codeBackgroundColor = "#070A0D"
-codeTextColor = "#E5E5DD"
-baseRadius = "medium"
-buttonRadius = "small"
+primaryColor = "#ECEDE9"
+backgroundColor = "#14161D"
+secondaryBackgroundColor = "#1D2029"
+textColor = "#ECEDE9"
+linkColor = "#ECEDE9"
+linkUnderline = true
+borderColor = "#3D4049"
+dataframeBorderColor = "#3D4049"
+dataframeHeaderBackgroundColor = "#1A1D25"
+codeBackgroundColor = "#0F1117"
+codeTextColor = "#ECEDE9"
+baseRadius = "4px"
+buttonRadius = "4px"
 baseFontSize = 16
 showWidgetBorder = true
-font = "sans-serif"
-headingFont = "space-grotesk"
+font = "ibm-plex-sans, sans-serif"
+headingFont = "faculty-glyphic, sans-serif"
+codeFont = "ibm-plex-mono, monospace"
+headingFontWeights = [400, 400, 400, 400, 400, 400]
 
-# Status colours, matched to the site: mint reconciled, amber attention,
-# coral mismatch, cyan informational.
-greenColor = "#86D9AE"
-yellowColor = "#E9BE72"
-redColor = "#F0817B"
-blueColor = "#72D5EE"
-
-# One chart series palette, so a metric keeps its colour across every view.
-chartCategoricalColors = ["#72D5EE", "#86D9AE", "#E9BE72", "#F0817B", "#A7E6F6", "#8C9BA5"]
+# The three dyes: woad is matched, weld needs attention, madder is broken.
+greenColor = "#7FB0EA"
+blueColor = "#7FB0EA"
+yellowColor = "#EBCB52"
+redColor = "#F47C66"
+chartCategoricalColors = ["#ECEDE9", "#7FB0EA", "#EBCB52", "#F47C66"]
 
 [[theme.fontFaces]]
-family = "space-grotesk"
-url = "app/static/fonts/SpaceGrotesk-VariableFont_wght.woff2"
+family = "faculty-glyphic"
+url = "app/static/fonts/faculty-glyphic-latin-400-normal.woff2"
 style = "normal"
-weight = "300 700"
+weight = 400
+
+[[theme.fontFaces]]
+family = "ibm-plex-sans"
+url = "app/static/fonts/ibm-plex-sans-latin-wght-normal.woff2"
+style = "normal"
+weight = "100 700"
+
+[[theme.fontFaces]]
+family = "ibm-plex-mono"
+url = "app/static/fonts/ibm-plex-mono-latin-400-normal.woff2"
+style = "normal"
+weight = 400
+
+[client]
+toolbarMode = "viewer"
 
 [browser]
 gatherUsageStats = false

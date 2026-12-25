@@ -11,10 +11,13 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from html import escape
+from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 import pandas as pd
 import streamlit as st
+
+from scripts.tally import day_count, long_date
 
 
 VIEW_LABELS: dict[str, str] = {
@@ -43,15 +46,22 @@ REASON_LABELS = {
     "fee_mismatch": "Fee mismatch",
     "disputed": "Disputed",
 }
+FLAGGED = {"missing": "Nothing arrived", "late": "Late", "disputed": "In dispute"}
+RULE_LABELS = {
+    "missing": "Arrived at all",
+    "currency_mismatch": "Same currency",
+    "amount_mismatch": "Same amount",
+    "fee_mismatch": "Contract fee",
+    "late": "On time",
+    "disputed": "Undisputed",
+}
 
 APP_CSS = """
 <style>
   /* Mirror of the token block in site/src/app/globals.css :root, so both
-     surfaces read as one product. Drift is caught by
-     tests/test_ui_integrity.py::test_token_blocks_match, not by discipline.
-     Colours, radii, link colour, dataframe chrome and widget borders are set
-     natively in .streamlit/config.toml, which reaches widget internals that
-     CSS cannot. Only what config cannot express lives here. */
+     surfaces read as one product. tests/test_ui_integrity.py catches drift.
+     Colours, fonts, radii and widget borders are set in .streamlit/config.toml,
+     which reaches widget internals that CSS cannot. */
   :root {
     --wb-sp-1: 4px;
     --wb-sp-2: 8px;
@@ -61,228 +71,153 @@ APP_CSS = """
     --wb-sp-6: 32px;
     --wb-sp-7: 48px;
     --wb-sp-8: 64px;
-
-    --wb-fs-50: 0.6875rem;
-    --wb-fs-75: 0.8125rem;
-    --wb-fs-100: 0.9375rem;
-    --wb-fs-200: 1rem;
-    --wb-fs-300: 1.125rem;
-    --wb-fs-400: 1.375rem;
-    --wb-fs-500: 1.75rem;
-    --wb-fs-600: 2.25rem;
-
-    --wb-radius-control: 8px;
-    --wb-radius-panel: 16px;
+    --wb-fs-50: 0.8125rem;
+    --wb-fs-75: 0.875rem;
+    --wb-fs-100: 1rem;
+    --wb-fs-200: 1.0625rem;
+    --wb-fs-300: 1.25rem;
+    --wb-fs-400: 1.5rem;
+    --wb-fs-500: 1.875rem;
+    --wb-fs-600: 2.375rem;
+    --wb-radius-control: 4px;
+    --wb-radius-panel: 6px;
     --wb-radius-pill: 999px;
-
-    --wb-surface-sunken: #070a0d;
-    --wb-surface-0: #0b0e12;
-    --wb-surface-1: #11161c;
-    --wb-surface-2: #161c24;
-    --wb-surface-3: #1c242d;
-
-    --wb-ink: #f2f5f7;
-    --wb-ink-soft: #c4cfd6;
-    --wb-muted: #8c9ba5;
-    --wb-line: rgba(190, 205, 214, 0.12);
-    --wb-line-strong: rgba(190, 205, 214, 0.26);
-
-    --wb-accent: #f0906f;
-    --wb-cyan: #72d5ee;
-    --wb-green: #86d9ae;
-    --wb-amber: #e9be72;
-    --wb-red: #f0817b;
+    --wb-surface-sunken: #0f1117;
+    --wb-surface-0: #14161d;
+    --wb-surface-1: #1a1d25;
+    --wb-surface-2: #1d2029;
+    --wb-surface-3: #272b36;
+    --wb-ink: #ecede9;
+    --wb-ink-soft: #cfd2d3;
+    --wb-muted: #a3a8b3;
+    --wb-line: rgba(236, 237, 233, 0.14);
+    --wb-line-strong: rgba(236, 237, 233, 0.34);
+    --wb-matched: #7fb0ea;
+    --wb-broken: #f47c66;
+    --wb-attention: #ebcb52;
+    --wb-display: "faculty-glyphic", Optima, Candara, sans-serif;
   }
 
-  .stApp {
-    background:
-      radial-gradient(ellipse 90% 60% at 78% -10%, rgba(114, 213, 238, .07), transparent 60%),
-      var(--wb-surface-0);
-    color: var(--wb-ink);
-  }
-
-  /* Streamlit re-specifies padding-inline responsively, so the shorthand alone
-     leaves the column narrower than the site's. Centred rather than computed
-     from 100vw, because the viewport includes the sidebar and the main area
-     does not. */
-  .block-container {
-    max-width: 1240px;
-    margin-inline: auto;
-    padding-top: var(--wb-sp-5);
-    padding-bottom: var(--wb-sp-8);
-    padding-left: var(--wb-sp-5);
-    padding-right: var(--wb-sp-5);
-  }
-
-  h1, h2, h3 { letter-spacing: -0.025em; }
+  .stApp { background: var(--wb-surface-0) url("app/static/art/wool.webp") 0 0 / 420px; }
+  header[data-testid="stHeader"] { background: transparent; }
+  .block-container { max-width: 1240px; margin-inline: auto; padding: var(--wb-sp-5) var(--wb-sp-5) var(--wb-sp-8); }
+  h1, h2, h3 { font-weight: 400 !important; line-height: 1.15; text-wrap: balance; }
   p, li, label { line-height: 1.55; }
 
-  /* Outline only. Streamlit draws its own focus box-shadow, which would
-     otherwise double-draw alongside this ring. */
   a:focus-visible, button:focus-visible, [role="button"]:focus-visible,
-  input:focus-visible, textarea:focus-visible {
-    outline: 3px solid var(--wb-cyan) !important;
+  input:focus-visible, textarea:focus-visible, label:has(input:focus-visible) {
+    outline: 3px solid var(--wb-attention) !important;
     outline-offset: 2px;
     box-shadow: none;
   }
+  .stButton > button, .stDownloadButton > button, .stLinkButton > a, .stFormSubmitButton > button { min-height: 44px; font-weight: 600; }
+  /* Streamlit always writes white on the primary colour, and ours is pale. */
+  button[data-testid*="rimary"], button[data-testid*="rimary"] * { color: var(--wb-surface-0) !important; }
 
-  .wb-kicker {
-    color: var(--wb-cyan);
-    font-size: var(--wb-fs-75);
-    font-weight: 700;
-    letter-spacing: .14em;
-    text-transform: uppercase;
-    margin-bottom: var(--wb-sp-2);
+  .wb-header {
+    position: relative;
+    display: grid;
+    align-content: center;
+    min-height: 148px;
+    overflow: clip;
+    padding: var(--wb-sp-4) 0;
+    border-bottom: 1px solid var(--wb-line);
   }
-
-  .wb-hero {
-    border: 1px solid var(--wb-line-strong);
-    border-radius: var(--wb-radius-panel);
-    background: var(--wb-surface-2);
-    padding: var(--wb-sp-5);
-    margin-bottom: var(--wb-sp-4);
+  .wb-header::before {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(62%, 700px);
+    background: url("app/static/art/bundle-sm.webp") 100% 42% / cover;
+    content: "";
+    mask-image: linear-gradient(to right, transparent, #000 60%);
   }
+  .wb-header > * { position: relative; }
+  .wb-name { display: flex; align-items: center; gap: var(--wb-sp-4); }
+  .wb-header h1 { margin: 0; padding: 0; font-size: clamp(var(--wb-fs-500), 4.4vw, 3.25rem); }
+  .wb-meta { display: flex; flex-wrap: wrap; gap: 0 var(--wb-sp-4); max-width: 460px; margin-top: var(--wb-sp-2); color: var(--wb-muted); font-size: var(--wb-fs-75); }
 
-  .wb-hero h1 { margin: 0; font-size: clamp(var(--wb-fs-500), 4vw, var(--wb-fs-600)); }
-  .wb-hero p { color: var(--wb-muted); max-width: 72ch; margin: var(--wb-sp-3) 0 0; }
-
-  .wb-meta-row, .wb-tag-row, .wb-lifecycle {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--wb-sp-2);
+  /* The view switch is a radio group underneath, so it keeps its keyboard keys.
+     The open view is a notch cut into the rule, as on the walkthrough. */
+  [data-testid="stElementContainer"]:has(> [data-testid="stRadio"]), [data-testid="stRadio"], [data-testid="stRadio"] > div { width: 100% !important; }
+  div[role="radiogroup"] { gap: 0 var(--wb-sp-6); width: 100%; border-bottom: 1px solid var(--wb-line-strong); }
+  [data-testid="stRadioOption"] { position: relative; display: flex; min-height: 48px; align-items: center; margin: 0; padding: 0; cursor: pointer; }
+  [data-testid="stRadioOption"] > div > div:first-child:not([data-testid]) { display: none; }
+  [data-testid="stRadioOption"] p { color: var(--wb-muted); font-size: var(--wb-fs-200); }
+  [data-testid="stRadioOption"]:is(:hover, :has(input:checked)) p { color: var(--wb-ink); }
+  [data-testid="stRadioOption"]::after {
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    width: 14px;
+    height: 9px;
+    background: var(--wb-ink);
+    clip-path: polygon(0 100%, 22% 0, 78% 0, 100% 100%);
+    content: "";
+    transform: translateX(-50%) scaleY(0);
+    transform-origin: bottom;
+    transition: transform 240ms cubic-bezier(.2, .8, .2, 1);
   }
+  [data-testid="stRadioOption"]:has(input:checked)::after { transform: translateX(-50%) scaleY(1); }
 
-  .wb-meta-row { margin-top: var(--wb-sp-4); }
-  .wb-pill, .wb-reason {
-    display: inline-flex;
-    align-items: center;
-    min-height: 28px;
-    padding: var(--wb-sp-1) var(--wb-sp-3);
-    border: 1px solid var(--wb-line);
-    border-radius: var(--wb-radius-pill);
-    color: var(--wb-ink-soft);
-    background: var(--wb-surface-3);
-    font-size: var(--wb-fs-75);
-    font-weight: 600;
-  }
+  .wb-section h2 { margin: 0; padding: var(--wb-sp-4) 0 var(--wb-sp-2); font-size: var(--wb-fs-600); }
+  .wb-section { margin-bottom: var(--wb-sp-4); }
+  .stApp [data-testid="stHeading"] h3 { padding-top: var(--wb-sp-6); font-size: var(--wb-fs-400); }
+  .wb-section p { max-width: 68ch; margin: 0; color: var(--wb-muted); }
 
-  .wb-reason[data-tone="critical"] { color: var(--wb-red); border-color: var(--wb-red); }
-  .wb-reason[data-tone="warning"] { color: var(--wb-amber); border-color: var(--wb-amber); }
-  .wb-reason[data-tone="info"] { color: var(--wb-cyan); border-color: var(--wb-cyan); }
+  .wb-state { display: grid; gap: var(--wb-sp-1); padding: var(--wb-sp-4) var(--wb-sp-5); background: var(--wb-surface-2); border-top: 4px solid var(--tone, var(--wb-muted)); }
+  .wb-state strong { font-family: var(--wb-display); font-size: var(--wb-fs-500); font-weight: 400; line-height: 1.2; }
+  .wb-state span { color: var(--wb-ink-soft); }
+  [data-tone="matched"] { --tone: var(--wb-matched); }
+  [data-tone="broken"] { --tone: var(--wb-broken); }
+  [data-tone="attention"] { --tone: var(--wb-attention); }
 
-  .wb-lifecycle {
-    padding: var(--wb-sp-3) 0;
-    border-block: 1px solid var(--wb-line);
-    margin: var(--wb-sp-2) 0 var(--wb-sp-5);
-  }
-  .wb-step { color: var(--wb-muted); font-size: var(--wb-fs-100); font-weight: 600; }
-  .wb-step strong { color: var(--wb-ink); }
-  .wb-arrow { color: var(--wb-cyan); }
+  .wb-figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--wb-sp-5); margin: var(--wb-sp-5) 0 0; }
+  .wb-figures dt, .wb-facts dt { color: var(--wb-muted); font-size: var(--wb-fs-75); font-weight: 400; }
+  .wb-figures dd, .wb-facts dd { margin: 0; }
+  .wb-figures dd { font-family: var(--wb-display); font-size: clamp(var(--wb-fs-500), 3.2vw, var(--wb-fs-600)); line-height: 1.25; }
+  .wb-figures small, .wb-facts small { display: block; color: var(--wb-muted); font-family: "ibm-plex-sans", sans-serif; font-size: var(--wb-fs-75); line-height: 1.5; }
+  .wb-facts { display: grid; margin-bottom: var(--wb-sp-5) !important; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--wb-sp-4) var(--wb-sp-5); margin: 0; }
+  .wb-facts dd { overflow-wrap: anywhere; font-size: var(--wb-fs-200); }
 
-  /* Streamlit's heading margin is controlled directly rather than clawed back
-     with a negative margin, which broke whenever its spacing changed. */
-  .wb-section-intro { margin-bottom: var(--wb-sp-4); }
-  .wb-section-intro h2, .wb-section-intro h3 { margin-block: 0 var(--wb-sp-2); }
-  .wb-section-intro p { color: var(--wb-muted); max-width: 76ch; margin: 0; }
+  .wb-verdict { display: grid; gap: var(--wb-sp-1); margin-bottom: var(--wb-sp-3); }
+  .wb-verdict h3 { margin: 0; padding: 0; font-size: var(--wb-fs-600); }
+  .wb-verdict p { margin: 0; color: var(--wb-ink-soft); font-size: var(--wb-fs-300); }
 
-  .wb-card {
-    height: 100%;
-    min-height: 126px;
-    border: 1px solid var(--wb-line);
-    border-radius: var(--wb-radius-panel);
-    background: var(--wb-surface-2);
-    padding: var(--wb-sp-4);
-  }
-  .wb-card-label { color: var(--wb-muted); font-size: var(--wb-fs-75); font-weight: 600; }
-  .wb-card-value { color: var(--wb-ink); font-size: clamp(var(--wb-fs-400), 2.6vw, var(--wb-fs-500)); font-weight: 700; margin: var(--wb-sp-1) 0; }
-  .wb-card-note { color: var(--wb-muted); font-size: var(--wb-fs-75); }
+  .wb-rules { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--wb-sp-3); margin: var(--wb-sp-3) 0 0; padding: 0; list-style: none; }
+  .wb-rules li { display: grid; align-content: start; margin: 0; padding: var(--wb-sp-3) 0; border-top: 3px solid var(--tone, var(--wb-line-strong)); font-size: var(--wb-fs-75); }
+  .wb-rules strong { font-size: var(--wb-fs-100); font-weight: 600; }
+  .wb-rules span { color: var(--wb-muted); }
+  .wb-rules [data-tone="broken"] span, .wb-rules [data-tone="attention"] span { color: var(--tone); font-weight: 600; }
 
-  /* One status idiom across both surfaces: an inset rule, which tints without
-     changing geometry the way a border would. */
-  .wb-card[data-tone="good"] { box-shadow: inset 0 2px 0 var(--wb-green); }
-  .wb-card[data-tone="warning"] { box-shadow: inset 0 2px 0 var(--wb-amber); }
-  .wb-card[data-tone="critical"] { box-shadow: inset 0 2px 0 var(--wb-red); }
-  .wb-card[data-tone="info"] { box-shadow: inset 0 2px 0 var(--wb-cyan); }
+  .wb-days { position: relative; height: 34px; margin: var(--wb-sp-4) 7px var(--wb-sp-2); }
+  .wb-days::before { position: absolute; top: 16px; right: 0; left: 0; height: 2px; background: var(--wb-line-strong); content: ""; }
+  .wb-days i { position: absolute; }
+  .wb-days .run { top: 14px; height: 6px; background: var(--wb-ink-soft); }
+  .wb-days .over { top: 14px; height: 6px; background: repeating-linear-gradient(90deg, var(--tone) 0 8px, transparent 8px 12px); }
+  .wb-days .mark { top: 9px; width: 16px; height: 16px; margin-left: -8px; border-radius: 50%; background: var(--wb-ink); }
+  .wb-days .due { top: 0; width: 0; height: 34px; margin-left: -1px; border-left: 3px dashed var(--wb-attention); }
 
-  .wb-disclosure {
-    box-shadow: inset 3px 0 0 var(--wb-amber);
-    background: var(--wb-surface-2);
-    color: var(--wb-ink-soft);
-    padding: var(--wb-sp-3) var(--wb-sp-4);
-    border-radius: var(--wb-radius-control);
-    margin: var(--wb-sp-3) 0;
-    font-size: var(--wb-fs-100);
-    line-height: 1.6;
-  }
+  .wb-checks { display: flex; height: 58px; align-items: flex-start; justify-content: space-around; padding-inline: 2%; background: url("app/static/art/foil.webp") center / 100% 100%; }
+  .wb-checks i { width: 14px; height: 34px; background: var(--wb-surface-0); clip-path: polygon(0 0, 100% 0, 80% 100%, 20% 100%); }
+  .wb-checks i[data-status="fail"] { background: var(--wb-broken); }
 
-  .wb-lineage {
-    display: flex;
-    align-items: stretch;
-    flex-wrap: wrap;
-    gap: var(--wb-sp-2);
-    margin: var(--wb-sp-4) 0 var(--wb-sp-5);
-  }
-  .wb-lineage__stage {
-    flex: 1 1 160px;
-    min-width: 140px;
-    border: 1px solid var(--wb-line);
-    border-radius: var(--wb-radius-panel);
-    background: var(--wb-surface-2);
-    box-shadow: inset 0 2px 0 var(--wb-cyan);
-    padding: var(--wb-sp-3) var(--wb-sp-4);
-  }
-  .wb-lineage__stage[data-tone="critical"] { box-shadow: inset 0 2px 0 var(--wb-red); }
-  .wb-lineage__stage[data-tone="warning"] { box-shadow: inset 0 2px 0 var(--wb-amber); }
-  .wb-lineage__stage[data-tone="good"] { box-shadow: inset 0 2px 0 var(--wb-green); }
-  .wb-lineage__label {
-    color: var(--wb-muted);
-    font-size: var(--wb-fs-50);
-    font-weight: 700;
-    letter-spacing: .08em;
-    text-transform: uppercase;
-  }
-  .wb-lineage__value { color: var(--wb-ink); font-size: var(--wb-fs-100); font-weight: 600; margin-top: var(--wb-sp-1); }
-  .wb-lineage__detail { color: var(--wb-muted); font-size: var(--wb-fs-75); margin-top: var(--wb-sp-1); }
-  .wb-lineage__arrow {
-    display: flex;
-    align-items: center;
-    color: var(--wb-cyan);
-    font-size: var(--wb-fs-300);
-  }
-
-  .wb-query {
-    border: 1px solid var(--wb-line);
-    background: var(--wb-surface-sunken);
-    border-radius: var(--wb-radius-control);
-    padding: var(--wb-sp-3) var(--wb-sp-4);
-    color: var(--wb-muted);
-    font-size: var(--wb-fs-75);
-  }
-
-  /* No overflow:hidden: the dataframe is a canvas grid that renders its own
-     resize handles and cell overlays outside its box. Its border and radius
-     come from theme.dataframeBorderColor and theme.baseRadius. */
-  div[data-testid="stMetric"] {
-    border: 1px solid var(--wb-line);
-    border-radius: var(--wb-radius-panel);
-    background: var(--wb-surface-2);
-    padding: var(--wb-sp-3) var(--wb-sp-4);
-  }
-
-  .stButton > button, .stDownloadButton > button, .stLinkButton > a {
-    min-height: 44px;
-    font-weight: 600;
-  }
+  .wb-note { max-width: 80ch; color: var(--wb-muted); font-size: var(--wb-fs-75); }
 
   /* Same breakpoint as the site, so the two surfaces reflow together. */
-  @media (max-width: 820px) {
-    .block-container { padding-inline: var(--wb-sp-4); padding-top: var(--wb-sp-3); }
-    .wb-hero { padding: var(--wb-sp-4); }
-    .wb-lifecycle { align-items: flex-start; }
-    .wb-arrow { display: none; }
-    .wb-step { flex: 1 0 44%; }
-    .wb-lineage__arrow { display: none; }
+  @media (max-width: 900px) {
+    .block-container { padding-inline: var(--wb-sp-4); }
+    .wb-figures { grid-template-columns: 1fr 1fr; }
+    .wb-rules { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    div[role="radiogroup"] { flex-wrap: nowrap !important; gap: var(--wb-sp-5); overflow-x: auto; scrollbar-width: none; }
+    div[role="radiogroup"] > div { flex: 0 0 auto; }
+  }
+  @media (min-width: 901px) and (max-height: 820px) {
+    .wb-header { min-height: 112px; padding: var(--wb-sp-3) 0; }
+    .wb-section h2 { padding-top: var(--wb-sp-2); }
+  }
+  @media (max-width: 620px) {
+    .wb-header::before { width: 100%; opacity: .28; }
+    .wb-rules { grid-template-columns: 1fr 1fr; }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -368,11 +303,11 @@ def format_minor_units(value: Any, currency: str | None) -> str:
     return f"{prefix}{major_units:,.2f}"
 
 
-def format_percent(value: Any) -> str:
+def format_percent(value: Any, places: int = 1) -> str:
     percent = to_decimal(value)
     if abs(percent) <= 1:
         percent *= Decimal(100)
-    return f"{percent:.1f}%"
+    return f"{percent:.{places}f}%"
 
 
 def format_count(value: Any) -> str:
@@ -406,157 +341,126 @@ def reason_label(reason: str) -> str:
 
 
 def reason_tone(reason: str) -> str:
-    if reason in {"missing", "currency_mismatch", "amount_mismatch"}:
-        return "critical"
-    if reason in {"fee_mismatch", "late", "disputed"}:
-        return "warning"
-    return "info"
+    """Late and disputed need attention; the other reasons are broken matches."""
 
-
-def reason_tags(reasons: Iterable[str]) -> str:
-    tags = "".join(
-        (
-            f'<span class="wb-reason" data-tone="{reason_tone(reason)}">'
-            f"{escape(reason_label(reason))}</span>"
-        )
-        for reason in reasons
-    )
-    return f'<div class="wb-tag-row">{tags}</div>'
+    return "attention" if reason in {"late", "disputed"} else "broken"
 
 
 def render_header(metadata: Mapping[str, Any]) -> None:
-    dataset_version = first_present(
-        metadata, ("dataset_version", "version"), "version unavailable"
-    )
-    as_of = first_present(metadata, ("as_of_date", "as_of"), "as-of unavailable")
-    build_sha = str(
-        first_present(metadata, ("build_sha", "commit_sha", "sha"), "local")
-    )
-    runtime = first_present(metadata, ("runtime_mode", "runtime"), "DuckDB snapshot")
-    short_sha = build_sha[:8] if build_sha else "local"
+    version = first_present(metadata, ("dataset_version", "version"), "unversioned")
+    build_sha = str(first_present(metadata, ("build_sha", "commit_sha", "sha"), "local"))
     st.markdown(
-        f"""
-        <header class="wb-hero">
-          <div class="wb-kicker">Settlement operations workbench</div>
-          <h1>Find the close that did not close.</h1>
-          <p>Trace completed merchant purchases from gross value to settlement evidence,
-          using the same tested SQL models shown in the walkthrough.</p>
-          <div class="wb-meta-row" aria-label="Snapshot metadata">
-            <span class="wb-pill">Synthetic demo snapshot</span>
-            <span class="wb-pill">{escape(str(dataset_version))}</span>
-            <span class="wb-pill">As of {escape(str(as_of))}</span>
-            <span class="wb-pill">Build {escape(short_sha)}</span>
-            <span class="wb-pill">{escape(str(runtime))}</span>
-          </div>
-        </header>
-        """,
+        '<div class="wb-header"><div class="wb-name">'
+        '<img src="app/static/brand/settlement-gap-mark-animated.svg" alt="" width="48" height="48">'
+        "<h1>Settlement workbench</h1></div>"
+        '<div class="wb-meta" aria-label="Snapshot metadata">'
+        f"<span>Synthetic demo snapshot</span><span>{escape(str(version))}</span>"
+        f"<span>Build {escape(build_sha[:8])}</span></div></div>",
         unsafe_allow_html=True,
     )
 
 
-def render_lifecycle() -> None:
+def render_section(title: str, description: str) -> None:
     st.markdown(
-        """
-        <div class="wb-lifecycle" aria-label="Investigation workflow">
-          <span class="wb-step"><strong>1.</strong> Identify close</span>
-          <span class="wb-arrow" aria-hidden="true">→</span>
-          <span class="wb-step"><strong>2.</strong> Filter exceptions</span>
-          <span class="wb-arrow" aria-hidden="true">→</span>
-          <span class="wb-step"><strong>3.</strong> Trace payment</span>
-          <span class="wb-arrow" aria-hidden="true">→</span>
-          <span class="wb-step"><strong>4.</strong> Export evidence</span>
-        </div>
-        """,
+        f'<div class="wb-section"><h2>{escape(title)}</h2><p>{escape(description)}</p></div>',
         unsafe_allow_html=True,
     )
 
 
-def render_lineage_diagram(row: Mapping[str, Any]) -> None:
-    """Show one payment's transaction -> term -> settlement -> exception chain."""
+def render_state(title: str, detail: str, tone: str) -> None:
+    """The one-line answer for a close: needs work, too early, or clean."""
 
-    currency = str(first_present(row, ("transaction_currency", "currency"), ""))
-    settlement_currency = str(first_present(row, ("settlement_currency",), currency))
-    primary = str(first_present(row, ("primary_reason",), "matched"))
-    settled = first_present(row, ("actual_settlement_date", "settlement_date"))
-
-    stages = (
-        (
-            "Transaction",
-            format_minor_units(first_present(row, ("gross_minor_units",)), currency),
-            str(first_present(row, ("transaction_date",), "Unknown date")),
-            "info",
-        ),
-        (
-            "Term",
-            f"{to_decimal(first_present(row, ('fee_rate_bps',), 0)) / 100:.2f}% fee",
-            f"{first_present(row, ('settlement_sla_days',), '—')}-day SLA",
-            "info",
-        ),
-        (
-            "Settlement",
-            (
-                format_minor_units(
-                    first_present(row, ("recorded_settled_minor_units",)),
-                    settlement_currency,
-                )
-                if settled is not None
-                else "Not yet settled"
-            ),
-            str(settled) if settled is not None else "No settlement recorded",
-            "good" if settled is not None else "warning",
-        ),
-        (
-            "Exception",
-            reason_label(primary),
-            "Rule-flagged" if primary != "matched" else "Matched clean",
-            reason_tone(primary) if primary != "matched" else "good",
-        ),
-    )
-
-    parts = ['<div class="wb-lineage" aria-label="Transaction to exception lineage">']
-    for index, (label, value, detail, tone) in enumerate(stages):
-        if index:
-            parts.append('<div class="wb-lineage__arrow" aria-hidden="true">→</div>')
-        parts.append(
-            f'<div class="wb-lineage__stage" data-tone="{escape(tone)}">'
-            f'<div class="wb-lineage__label">{escape(label)}</div>'
-            f'<div class="wb-lineage__value">{escape(value)}</div>'
-            f'<div class="wb-lineage__detail">{escape(detail)}</div>'
-            f"</div>"
-        )
-    parts.append("</div>")
-    st.markdown("".join(parts), unsafe_allow_html=True)
-
-
-def render_section(title: str, description: str, kicker: str) -> None:
     st.markdown(
-        f"""
-        <section class="wb-section-intro">
-          <div class="wb-kicker">{escape(kicker)}</div>
-          <h2>{escape(title)}</h2>
-          <p>{escape(description)}</p>
-        </section>
-        """,
+        f'<div class="wb-state" role="status" data-tone="{escape(tone)}">'
+        f"<strong>{escape(title)}</strong><span>{escape(detail)}</span></div>",
         unsafe_allow_html=True,
     )
 
 
-def render_kpi(
-    label: str,
-    value: str,
-    note: str,
-    tone: str = "info",
-) -> None:
-    st.markdown(
-        f"""
-        <div class="wb-card" data-tone="{escape(tone)}">
-          <div class="wb-card-label">{escape(label)}</div>
-          <div class="wb-card-value">{escape(value)}</div>
-          <div class="wb-card-note">{escape(note)}</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
+def render_facts(facts: Iterable[tuple[str, str, str]], css_class: str = "wb-facts") -> None:
+    """Label, value and an optional note, in full. Nothing is truncated."""
+
+    items = "".join(
+        f"<div><dt>{escape(label)}</dt><dd>{escape(value)}"
+        + (f"<small>{escape(note)}</small>" if note else "")
+        + "</dd></div>"
+        for label, value, note in facts
     )
+    st.markdown(f'<dl class="{css_class}">{items}</dl>', unsafe_allow_html=True)
+
+
+def render_rules(row: Mapping[str, Any], settled: bool) -> None:
+    """Six rules, each with what SQL decided. Rules that need a settlement say so."""
+
+    items = []
+    for reason in PRIMARY_REASON_ORDER:
+        flagged = bool(first_present(row, (f"is_{reason}",), False))
+        needs_settlement = reason in {"currency_mismatch", "amount_mismatch", "fee_mismatch", "late"}
+        verdict = FLAGGED.get(reason, "Broken") if flagged else "Not checked yet" if needs_settlement and not settled else "Passes"
+        tone = f' data-tone="{reason_tone(reason)}"' if flagged else ""
+        items.append(f"<li{tone}><strong>{escape(RULE_LABELS[reason])}</strong><span>{verdict}</span></li>")
+    st.markdown(f'<ul class="wb-rules" aria-label="Rules checked">{"".join(items)}</ul>', unsafe_allow_html=True)
+
+
+def render_deadline(row: Mapping[str, Any]) -> None:
+    """Purchase, deadline and arrival on one line of days."""
+
+    paid = parse_date(row.get("close_date"))
+    due = parse_date(row.get("expected_settlement_date"))
+    arrived = parse_date(row.get("actual_settlement_date"))
+    as_of = parse_date(row.get("as_of_date"))
+    if not (paid and due and as_of):
+        return
+    end = arrived or as_of
+    span = max((max(due, end) - paid).days, 1)
+    at = lambda day: f"{(day - paid).days / span * 100:.2f}%"  # noqa: E731
+    parts = [f'<i class="run" style="left:0;width:{at(min(end, due))}"></i>']
+    if end > due:
+        width = f"{(end - due).days / span * 100:.2f}%"
+        tone = "attention" if arrived else "broken"
+        parts.append(f'<i class="over" data-tone="{tone}" style="left:{at(due)};width:{width}"></i>')
+    parts.append(f'<i class="due" style="left:{at(due)}"></i><i class="mark" style="left:0"></i>')
+    if arrived:
+        parts.append(f'<i class="mark" style="left:{at(arrived)}"></i>')
+    late = (end - due).days
+    if arrived:
+        arrival = ("Arrived", long_date(arrived), f"{day_count(late)} late" if late > 0 else "On time")
+    else:
+        arrival = ("Arrived", "Not yet", f"{day_count(late)} overdue on {long_date(as_of)}" if late > 0 else f"Not due on {long_date(as_of)}")
+    st.markdown(f'<div class="wb-days" aria-hidden="true">{"".join(parts)}</div>', unsafe_allow_html=True)
+    days = first_present(row, ("settlement_sla_days",), "")
+    render_facts([("Paid", long_date(paid), ""), ("Due", long_date(due), f"{days}-day deadline in the contract"), arrival])
+
+
+COMPONENTS = Path(__file__).resolve().parent / "components"
+
+
+def _component(name: str, html: str) -> Any:
+    return st.components.v2.component(
+        f"settlement_{name}",
+        html=html,
+        css=(COMPONENTS / f"{name}.css").read_text(encoding="utf-8"),
+        js=(COMPONENTS / f"{name}.js").read_text(encoding="utf-8"),
+    )
+
+
+def render_tally(record: Mapping[str, Any]) -> None:
+    component = _component("tally", '<div class="wrap"><div class="tally"></div><button type="button"></button></div>')
+    component(
+        data={name: record[name] for name in ("outcome", "stock", "foil")},
+        key=f"tally_{record['paymentId']}",
+    )
+
+
+def render_counters(piles: list[dict[str, Any]], key: str) -> str | None:
+    """Draw the close as counters and return the payment a reader picked."""
+
+    component = _component(
+        "counters",
+        '<div class="wrap"><div class="cloth"></div><output>Pick a coloured counter to trace its payment.</output></div>',
+    )
+    result = component(data={"piles": piles}, key=key, on_open_change=lambda: None)
+    return getattr(result, "open", None)
 
 
 def scenario_options(frame: pd.DataFrame) -> list[ScenarioOption]:
@@ -632,7 +536,7 @@ def trace_money_table(row: Mapping[str, Any]) -> pd.DataFrame:
     recorded_currency = str(first_present(row, ("settlement_currency",), ""))
     fields = (
         (
-            "Gross identity",
+            "Amount paid",
             (
                 "expected_gross_minor_units",
                 "gross_minor_units",
@@ -641,7 +545,7 @@ def trace_money_table(row: Mapping[str, Any]) -> pd.DataFrame:
             ("recorded_gross_minor_units",),
         ),
         (
-            "Processing fee",
+            "Fee",
             ("expected_fee_minor_units", "term_fee_minor_units"),
             (
                 "recorded_fee_minor_units",
@@ -650,7 +554,7 @@ def trace_money_table(row: Mapping[str, Any]) -> pd.DataFrame:
             ),
         ),
         (
-            "Net settlement",
+            "Paid out after the fee",
             ("expected_settled_minor_units", "expected_net_minor_units"),
             (
                 "recorded_settled_minor_units",

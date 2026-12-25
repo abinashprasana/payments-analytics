@@ -13,8 +13,8 @@ from datetime import date
 from html import escape
 from pathlib import Path
 from typing import Any, Mapping
-from urllib.parse import urlencode
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
@@ -38,17 +38,21 @@ from dashboard.workbench_ui import (  # noqa: E402
     normalise_reasons,
     parse_date,
     reason_label,
-    reason_tags,
-    render_disclosure,
+    reason_tone,
+    render_counters,
+    render_deadline,
+    render_facts,
     render_header,
-    render_kpi,
-    render_lifecycle,
-    render_lineage_diagram,
+    render_rules,
     render_section,
+    render_state,
+    render_tally,
     scalar,
     scenario_options,
     trace_money_table,
 )
+from scripts.tally import long_date, tally_record  # noqa: E402
+from scripts.wording import METRICS, MODELS, QUALITY_CHECKS  # noqa: E402
 
 try:
     from scripts.analytics_engine import AnalyticsEngine
@@ -64,7 +68,7 @@ BRAND_ICON = str(
     / "dashboard"
     / "static"
     / "brand"
-    / "payment-observatory-mark-compact.svg"
+    / "settlement-gap-tab.svg"
 )
 CASE_STUDY_URL = os.getenv(
     "CASE_STUDY_URL",
@@ -84,7 +88,6 @@ st.set_page_config(
     page_title="Settlement Operations Workbench",
     page_icon=BRAND_ICON,
     layout="wide",
-    initial_sidebar_state="expanded",
 )
 apply_workbench_theme()
 
@@ -119,7 +122,7 @@ def navigate_to_view(view: str, payment_id: str | None = None) -> None:
 
 
 def navigation_changed() -> None:
-    """Mirror a user-selected radio view into the deep-link contract."""
+    """Mirror a user-selected view into the deep-link contract."""
 
     view = str(st.session_state.get("workbench_navigation", DEFAULT_VIEW))
     payment_id = query_value("payment_id") if view == "trace" else None
@@ -204,213 +207,175 @@ def canonical_view() -> str:
     return selected
 
 
-def frame_date_bounds(frame: pd.DataFrame) -> tuple[date | None, date | None]:
-    date_column = next(
-        (
-            name
-            for name in ("close_date", "transaction_date", "date")
-            if name in frame.columns
-        ),
-        None,
+def render_history(history: pd.DataFrame, as_of_date: str) -> None:
+    """Exception rate for the days around the close, against its control limit."""
+
+    if history.empty:
+        return
+    history = history.loc[
+        pd.to_datetime(history["close_date"]) <= pd.Timestamp(as_of_date)
+    ].copy()
+    history["State"] = "Within the limit"
+    history.loc[history["breached"].astype(bool), "State"] = "Over the limit"
+    history.loc[history["awaiting_count"].fillna(0) > 0, "State"] = "Still settling"
+
+    st.subheader("Is this day unusual?")
+    st.caption(
+        "The share of payments that broke a rule each day, two weeks either side. The dashed "
+        "line is the most an ordinary day should reach, judging by the 120 days before it."
     )
-    if date_column is None or frame.empty:
-        return None, None
-    values = pd.to_datetime(frame[date_column], errors="coerce").dropna()
-    if values.empty:
-        return None, None
-    return values.min().date(), values.max().date()
-
-
-def frame_currencies(frame: pd.DataFrame) -> list[str]:
-    if "currency" not in frame.columns:
-        return []
-    return sorted(frame["currency"].dropna().astype(str).unique().tolist())
-
-
-def filter_params(
-    scenario: str,
-    currency: str | None,
-    start_date: date | None,
-    end_date: date | None,
-    *,
-    as_of_date: date | None = None,
-) -> dict[str, Any]:
-    return {
-        "scenario": scenario,
-        "currency": currency,
-        "start_date": start_date.isoformat() if start_date else None,
-        "end_date": end_date.isoformat() if end_date else None,
-        "as_of_date": as_of_date.isoformat() if as_of_date else None,
-    }
-
-
-def latest_close_row(frame: pd.DataFrame) -> dict[str, Any]:
-    if frame.empty:
-        return {}
-    if "close_date" in frame.columns:
-        ordered = frame.assign(
-            _display_date=pd.to_datetime(frame["close_date"], errors="coerce")
-        ).sort_values("_display_date", kind="stable")
-        return ordered.drop(columns="_display_date").iloc[-1].to_dict()
-    return frame.iloc[-1].to_dict()
-
-
-def render_close_view(
-    engine: Any,
-    params: Mapping[str, Any],
-    selected_currency: str | None,
-) -> None:
-    render_section(
-        "Close health by currency",
-        "Start with the unhealthy processing date. Coverage, overdue value, fee "
-        "delta, and reasons all come from mart_daily_close.",
-        "Step 1 · Identify",
+    dates = alt.X("close_date:T", title=None, axis=alt.Axis(format="%-d %b", grid=False, tickCount=8))
+    rate = alt.Y("exception_rate:Q", title=None, axis=alt.Axis(format=".0%", tickCount=5), scale=alt.Scale(zero=True))
+    base = alt.Chart(history)
+    limit = base.mark_line(strokeDash=[6, 4], strokeWidth=2, color="#A3A8B3", interpolate="step-after").encode(
+        x=dates, y=alt.Y("control_limit_upper:Q", title=None)
     )
+    line = base.mark_line(strokeWidth=2, color="#ECEDE9").encode(x=dates, y=rate)
+    states = ["Within the limit", "Over the limit", "Still settling"]
+    points = base.mark_point(size=130, filled=True, opacity=1, stroke="#14161D", strokeWidth=2).encode(
+        x=dates,
+        y=rate,
+        color=alt.Color("State:N", scale=alt.Scale(domain=states, range=["#ECEDE9", "#F47C66", "#A3A8B3"]), legend=alt.Legend(orient="top", title=None)),
+        shape=alt.Shape("State:N", scale=alt.Scale(domain=states, range=["circle", "diamond", "square"]), legend=alt.Legend(orient="top", title=None)),
+        tooltip=[
+            alt.Tooltip("close_date:T", title="Close", format="%-d %b %Y"),
+            alt.Tooltip("exception_rate:Q", title="With an exception", format=".1%"),
+            alt.Tooltip("control_limit_upper:Q", title="Control limit", format=".1%"),
+            alt.Tooltip("exception_count:Q", title="Payments"),
+            alt.Tooltip("State:N"),
+        ],
+    )
+    chosen = base.transform_filter("datum.is_scenario_close")
+    ring = chosen.mark_point(size=480, filled=False, stroke="#ECEDE9", strokeWidth=2).encode(x=dates, y=rate)
+    label = chosen.mark_text(dy=-24, color="#ECEDE9", fontSize=13, text="This close").encode(x=dates, y=rate)
+    st.altair_chart((limit + line + ring + points + label).properties(height=280, background="transparent"), width="stretch")
+    with st.expander("Show these days as a table"):
+        st.dataframe(
+            history[["close_date", "eligible_count", "exception_count", "exception_rate", "control_limit_upper", "State"]],
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "close_date": st.column_config.DateColumn("Close", format="D MMM YYYY"),
+                "eligible_count": "Payments",
+                "exception_count": "With an exception",
+                "exception_rate": st.column_config.NumberColumn("Share", format="percent"),
+                "control_limit_upper": st.column_config.NumberColumn("Control limit", format="percent"),
+            },
+        )
+
+
+def close_piles(row: Mapping[str, Any], queue: pd.DataFrame) -> list[dict[str, Any]]:
+    """Sort the queue's rows into one pile per primary reason, plus the rest."""
+
+    by_reason: dict[str, list[dict[str, str]]] = {}
+    pending_but_flagged = 0
+    for record in queue.to_dict(orient="records"):
+        reason = str(record["primary_reason"])
+        note = (
+            f"{record['merchant_category']}, "
+            f"{format_minor_units(record['gross_minor_units'], record['currency'])}"
+        )
+        by_reason.setdefault(reason, []).append({"id": str(record["payment_id"]), "note": note})
+        if parse_date(record["actual_settlement_date"]) is None and reason != "missing":
+            pending_but_flagged += 1
+    piles = [
+        {"label": reason_label(reason), "tone": reason_tone(reason), "count": len(items), "items": items}
+        for reason, items in sorted(by_reason.items(), key=lambda pile: -len(pile[1]))
+    ]
+    awaiting = int(scalar(row.get("awaiting_count"), 0)) - pending_but_flagged
+    clean = int(row["eligible_count"]) - len(queue) - awaiting
+    if awaiting > 0:
+        piles.append({"label": "Not due yet", "tone": "awaiting", "count": awaiting})
+    if clean > 0:
+        piles.append({"label": "No exception", "tone": "plain", "count": clean})
+    return piles
+
+
+def render_close_view(engine: Any, params: Mapping[str, Any], scenario_id: str) -> None:
     close_frame = run_query(engine, "close_summary", params)
     if close_frame.empty:
-        st.info("No daily-close rows match this scenario and scope.")
+        st.info("There's no close for this scenario.")
         return
+    row = close_frame.iloc[-1].to_dict()
+    currency = str(row["currency"])
+    eligible = int(scalar(row["eligible_count"], 0))
+    exceptions = int(scalar(row["exception_count"], 0))
+    awaiting = int(scalar(row.get("awaiting_count"), 0))
+    overdue = scalar(row["overdue_minor_units"], 0)
+    fee_delta = scalar(row["fee_delta_minor_units"], 0)
 
-    if "close_date" in close_frame.columns:
-        close_frame = close_frame.sort_values("close_date", kind="stable")
-    row = latest_close_row(close_frame)
-    currency = str(first_present(row, ("currency",), selected_currency or ""))
-    close_date_value = first_present(row, ("close_date", "date"), "selected scope")
-    parsed_close_date = parse_date(close_date_value)
-    close_date = (
-        parsed_close_date.isoformat() if parsed_close_date else str(close_date_value)
+    render_section(
+        "How the day closed",
+        f"{format_count(eligible)} {currency} purchases from {long_date(row['close_date'])}, "
+        f"checked against what had settled by {long_date(params['as_of_date'])}.",
     )
-    exception_count = int(first_present(row, ("exception_count",), 0))
-    matched_count = first_present(row, ("matched_count", "reconciled_count"), 0)
-    eligible_count = first_present(row, ("eligible_count", "purchase_count"), 0)
-    coverage = first_present(
-        row, ("coverage_rate", "settlement_coverage_rate"), 0
-    )
-    overdue = first_present(
-        row, ("overdue_minor_units", "overdue_value_minor_units"), 0
-    )
-    fee_delta = first_present(row, ("fee_delta_minor_units",), 0)
-
-    st.caption(f"Closing row: {close_date} · {currency or 'currency not returned'}")
-    columns = st.columns(4)
-    with columns[0]:
-        render_kpi(
-            "Settlement coverage",
-            format_percent(coverage),
-            f"{format_count(matched_count)} of {format_count(eligible_count)} eligible purchases",
-            "good" if exception_count == 0 else "warning",
+    history = run_query(engine, "close_history", {name: params[name] for name in ("scenario", "as_of_date")})
+    this_day = history.loc[history["is_scenario_close"].astype(bool)] if not history.empty else history
+    unusual = bool(this_day["breached"].iloc[0]) if len(this_day) else True
+    # Waiting is not the same as matching, so an early read never looks clean.
+    if exceptions:
+        if awaiting:
+            context = f"{format_count(awaiting)} more aren't due yet."
+        elif unusual:
+            context = "That's more than an ordinary day should have."
+        else:
+            context = "That's normal for a day this size."
+        render_state(
+            f"{format_count(exceptions)} payments need work",
+            f"Each one broke at least one rule. {context}",
+            "broken" if unusual else "attention",
         )
-    with columns[1]:
-        render_kpi(
-            "Exceptions",
-            format_count(exception_count),
-            "Payments with one or more SQL exception flags",
-            "good" if exception_count == 0 else "critical",
-        )
-    with columns[2]:
-        render_kpi(
-            "Overdue value",
-            format_minor_units(overdue, currency),
-            "Expected gross value past the applicable SLA",
-            "good" if int(overdue or 0) == 0 else "critical",
-        )
-    with columns[3]:
-        render_kpi(
-            "Fee delta",
-            format_minor_units(fee_delta, currency),
-            "Recorded fee minus the effective merchant term",
-            "good" if int(fee_delta or 0) == 0 else "warning",
-        )
-
-    if exception_count:
-        st.warning(
-            "This close needs investigation. Open Exceptions to isolate the "
-            "payments behind the SQL flags."
+    elif awaiting:
+        render_state(
+            "Too early to call",
+            f"{format_count(awaiting)} of {format_count(eligible)} payments aren't due yet, so there's nothing to judge.",
+            "waiting",
         )
     else:
-        st.success("No exception flags were returned for this closing row.")
+        render_state("This close is clean", "Every payment arrived and nothing broke a rule.", "matched")
 
-    composition_columns = {
-        "missing_count": "Missing",
-        "currency_mismatch_count": "Currency",
-        "amount_mismatch_count": "Amount",
-        "fee_mismatch_count": "Fee",
-        "late_count": "Late",
-        "disputed_count": "Disputed",
-    }
-    composition = pd.DataFrame(
-        {
-            "Reason": [
-                label
-                for column, label in composition_columns.items()
-                if column in row
-            ],
-            "Payments": [
-                int(scalar(row.get(column), 0))
-                for column in composition_columns
-                if column in row
-            ],
-        }
+    render_facts(
+        [
+            ("Settlement coverage", format_percent(row["coverage_rate"]), f"{format_count(row['matched_count'])} of {format_count(eligible)} have the right amount and currency"),
+            ("Exceptions", format_count(exceptions), "Payments that broke a rule"),
+            ("Overdue value", format_minor_units(overdue, currency), "Came in late, or never came"),
+            ("Fee delta", format_minor_units(fee_delta, currency), "What was charged minus what was agreed"),
+        ],
+        "wb-figures",
     )
-    history_column, reason_column = st.columns([1.45, 1])
-    with history_column:
-        st.subheader("Daily coverage history")
-        if {"close_date", "coverage_rate"}.issubset(close_frame.columns):
-            history = close_frame[["close_date", "coverage_rate"]].copy()
-            history["close_date"] = pd.to_datetime(
-                history["close_date"], errors="coerce"
-            )
-            values = pd.to_numeric(history["coverage_rate"], errors="coerce")
-            history["coverage_rate"] = values.where(
-                values.abs() > 1, values * 100
-            )
-            st.line_chart(
-                history.set_index("close_date"),
-                y="coverage_rate",
-                y_label="Coverage (%)",
-                x_label="Processing date",
-                color="#73d7f2",
-            )
-        else:
-            st.info("Coverage history is not present in this query result.")
-    with reason_column:
-        st.subheader("Exception composition")
-        if not composition.empty:
-            st.bar_chart(
-                composition.set_index("Reason"),
-                y="Payments",
-                y_label="Payments",
-                x_label="Reason",
-                color="#f2c670",
-            )
-        else:
-            st.info("Exception count columns are not present in this result.")
 
-    with st.expander("Open daily-close evidence table"):
-        st.dataframe(close_frame, width="stretch", hide_index=True)
-    with st.expander("Open metric contract and SQL lineage"):
+    st.subheader("Every payment from the day")
+    queue = run_query(engine, "exception_queue", params)
+    picked = render_counters(close_piles(row, queue), key=f"counters_{scenario_id}")
+    if picked:
+        # The view switch already exists in this run, so its state is set on the next one.
+        update_location(view="trace", payment_id=str(picked))
+        st.rerun()
+    if exceptions:
+        st.button(
+            "Work through the exceptions",
+            type="primary",
+            on_click=navigate_to_view,
+            args=("exceptions",),
+            key="investigate_close",
+        )
+
+    render_history(history, params["as_of_date"])
+
+    with st.expander("Where these numbers come from"):
         st.markdown(
-            "**Query ID:** `close_summary`  \n"
-            "**Source model:** `mart_daily_close`  \n"
-            "**Grain:** processing date × currency"
+            "Queries `close_summary`, `exception_queue` and `close_history`, from the models "
+            "`mart_daily_close`, `mart_exception_queue` and `mart_quality_screens`. "
+            "One row per processing date and currency."
         )
         st.code(
             "population = completed merchant purchases\n"
-            "match = settlement present\n"
-            "        AND settlement.currency = payment.currency\n"
-            "        AND abs(gross - settled_amount - processing_fee) <= 0.01\n"
-            "sla_breach = missing past SLA OR actual settlement later than SLA",
+            "match      = settlement present\n"
+            "             AND settlement.currency = payment.currency\n"
+            "             AND abs(gross - settled_amount - processing_fee) <= 0.01\n"
+            "sla_breach = missing past the deadline OR settled after it",
             language="text",
         )
-
-    st.button(
-        "Investigate this close",
-        type="primary",
-        width="stretch",
-        on_click=navigate_to_view,
-        args=("exceptions",),
-        key="investigate_close",
-    )
 
 
 def queue_reason_set(frame: pd.DataFrame) -> list[str]:
@@ -463,9 +428,9 @@ def render_review_panel(payment_id: str) -> None:
     generation = int(st.session_state.get("review_widget_generation", 0))
     status_key = f"review_status_{generation}_{payment_id}"
     note_key = f"review_note_{generation}_{payment_id}"
-    render_disclosure(
-        "Review status and notes live only in this browser session. They never "
-        "update the repository snapshot or simulate a real payment operation."
+    st.caption(
+        "Your status and notes stay in this browser session. They never touch the data, "
+        "and nothing here acts on a real payment."
     )
     with st.form(f"review_{payment_id}", border=True):
         status_options = [
@@ -488,20 +453,30 @@ def render_review_panel(payment_id: str) -> None:
         notes = st.text_area(
             "Session note",
             value=existing.get("notes", ""),
-            placeholder="Record what you checked; this clears when the session resets.",
+            placeholder="What did you check? This clears when the session ends.",
             max_chars=600,
             key=note_key,
         )
         if st.form_submit_button("Save session note", type="primary"):
             reviews[payment_id] = {"status": status, "notes": notes.strip()}
             st.success("Saved for this session only.")
+    clear, reset = st.columns(2)
     if payment_id in reviews:
-        st.button(
+        clear.button(
             "Clear this session review",
             key=f"clear_{payment_id}",
+            width="stretch",
             on_click=clear_session_review,
             args=(payment_id,),
         )
+    reset.button(
+        "Reset session-only reviews",
+        width="stretch",
+        on_click=reset_session_reviews,
+        key="reset_session_reviews",
+    )
+    if st.session_state.pop("review_reset_notice", False):
+        st.success("Session review state cleared.")
 
 
 def apply_queue_display_filters(
@@ -567,13 +542,12 @@ def render_exceptions_view(
 ) -> None:
     render_section(
         "Exception queue",
-        "Narrow SQL-classified exceptions, inspect every reason attached to a "
-        "payment, and export the evidence without altering the snapshot.",
-        "Step 2 · Isolate",
+        "Every payment that broke a rule, in the order to work through them. Pick a reason to "
+        "narrow the list, or tick a row to open that payment.",
     )
     queue = run_query(engine, "exception_queue", params)
     if queue.empty:
-        st.success("No exception rows match this scenario and scope.")
+        st.info(f"Nothing had broken a rule by {long_date(params['as_of_date'])}.")
         return
 
     all_reasons = queue_reason_set(queue)
@@ -583,22 +557,21 @@ def render_exceptions_view(
         st.session_state[reason_filter_key] = [
             reason for reason in stored_reasons if reason in all_reasons
         ]
-    filter_columns = st.columns([1.2, 1, 1])
+    selected_reasons = st.pills(
+        "Exception reasons",
+        options=all_reasons,
+        format_func=reason_label,
+        selection_mode="multi",
+        key=reason_filter_key,
+    )
+    filter_columns = st.columns(2)
     with filter_columns[0]:
-        selected_reasons = st.multiselect(
-            "Exception reasons",
-            options=all_reasons,
-            format_func=reason_label,
-            placeholder="All reasons",
-            key=reason_filter_key,
-        )
-    with filter_columns[1]:
         merchant_search = st.text_input(
             "Merchant or payment",
-            placeholder="Search returned rows",
+            placeholder="Name, category or payment ID",
             key=f"exception_text_filter_{scenario_id}",
         )
-    with filter_columns[2]:
+    with filter_columns[1]:
         sort_choice = st.selectbox(
             "Sort queue by",
             (
@@ -614,11 +587,11 @@ def render_exceptions_view(
     )
     filtered = sort_queue_for_display(filtered, sort_choice)
     st.caption(
-        f"Showing {len(filtered):,} of {len(queue):,} SQL-classified payments."
+        f"Showing {len(filtered):,} of {len(queue):,} payments."
     )
 
     if filtered.empty:
-        st.info("No queue rows match the display filters. Clear them to continue.")
+        st.info("Nothing matches those filters. Clear them to see the queue again.")
         return
 
     evidence = filtered.copy()
@@ -645,80 +618,71 @@ def render_exceptions_view(
         (
             "payment_id",
             "transaction_date",
-            "currency",
             "gross",
             "merchant_name",
             "merchant_category",
-            "primary_reason",
             "exception_reasons",
             "days_overdue",
             "expected_settlement_date",
         ),
     )
-    st.dataframe(
+    if "payment_id" not in filtered.columns:
+        st.error("The exception queue did not return a payment_id column.")
+        return
+    # A new filter or sort is a new list, so an old row choice must not carry over.
+    list_key = f"queue_{scenario_id}_{hash((tuple(selected_reasons), merchant_search, sort_choice))}"
+    choice = st.dataframe(
         shown,
         width="stretch",
         hide_index=True,
+        on_select="rerun",
+        selection_mode="single-row",
+        key=list_key,
         column_config={
             "payment_id": st.column_config.TextColumn("Payment ID"),
-            "transaction_date": st.column_config.DateColumn("Purchase date"),
-            "gross": st.column_config.TextColumn("Gross"),
+            "transaction_date": st.column_config.DateColumn("Paid", format="D MMM YYYY"),
+            "gross": st.column_config.TextColumn("Amount"),
             "merchant_name": st.column_config.TextColumn("Merchant"),
             "merchant_category": st.column_config.TextColumn("Category"),
-            "primary_reason": st.column_config.TextColumn("Primary reason"),
             "exception_reasons": st.column_config.TextColumn(
-                "All reasons", width="large"
+                "Broken rules"
             ),
             "days_overdue": st.column_config.NumberColumn(
                 "Days overdue", format="%d"
             ),
-            "expected_settlement_date": st.column_config.DateColumn(
-                "Expected by"
-            ),
+            "expected_settlement_date": st.column_config.DateColumn("Due", format="D MMM YYYY"),
         },
     )
 
-    if "payment_id" not in filtered.columns:
-        st.error("The exception queue did not return a payment_id column.")
-        return
-    payment_ids = filtered["payment_id"].dropna().astype(str).tolist()
-    payment_selector_key = f"queue_payment_to_inspect_{scenario_id}"
-    if st.session_state.get(payment_selector_key) not in payment_ids:
-        st.session_state[payment_selector_key] = payment_ids[0]
-    action_columns = st.columns([1.25, 1, 1])
-    with action_columns[0]:
-        chosen_payment = st.selectbox(
-            "Payment to inspect",
-            payment_ids,
-            key=payment_selector_key,
-        )
-    with action_columns[1]:
-        st.write("")
-        st.write("")
-        st.button(
-            "Open payment trace",
-            type="primary",
-            width="stretch",
-            on_click=navigate_to_view,
-            args=("trace", chosen_payment),
-            key=f"open_payment_trace_{scenario_id}",
-        )
-    with action_columns[2]:
-        st.write("")
-        st.write("")
-        st.download_button(
-            "Export filtered evidence",
-            data=filtered.to_csv(index=False).encode("utf-8"),
-            file_name=f"settlement-exceptions-{scenario_id}.csv",
-            mime="text/csv",
-            width="stretch",
-            key=f"export_exception_evidence_{scenario_id}",
-        )
+    payment_ids = filtered["payment_id"].astype(str).tolist()
+    rows = choice.selection.rows
+    chosen_payment = payment_ids[rows[0]] if rows and rows[0] < len(payment_ids) else payment_ids[0]
+    st.caption(
+        f"Selected: payment {chosen_payment}." if rows
+        else f"Tick a row to choose one. For now this opens the first, {chosen_payment}."
+    )
+    trace_column, export_column = st.columns(2)
+    trace_column.button(
+        "Open payment trace",
+        type="primary",
+        width="stretch",
+        on_click=navigate_to_view,
+        args=("trace", chosen_payment),
+        key=f"open_payment_trace_{scenario_id}",
+    )
+    export_column.download_button(
+        "Export filtered evidence",
+        data=filtered.to_csv(index=False).encode("utf-8"),
+        file_name=f"settlement-exceptions-{scenario_id}.csv",
+        mime="text/csv",
+        width="stretch",
+        key=f"export_exception_evidence_{scenario_id}",
+    )
 
-    with st.expander("Session-only review controls"):
+    with st.expander(f"Review notes for payment {chosen_payment}"):
         render_review_panel(chosen_payment)
 
-    with st.expander("Open queue contract and SQL lineage"):
+    with st.expander("Where these numbers come from"):
         st.markdown(
             "**Query ID:** `exception_queue`  \n"
             "**Source model:** `mart_exception_queue`  \n"
@@ -759,18 +723,6 @@ def trace_payment_id(
     return fallback, trace
 
 
-def flag_explanations(reasons: list[str]) -> list[str]:
-    explanations = {
-        "missing": "No settlement evidence exists after the term-based expected date.",
-        "currency_mismatch": "Settlement and purchase currencies differ.",
-        "amount_mismatch": "Gross does not equal settled amount plus recorded fee within 0.01.",
-        "fee_mismatch": "Recorded fee differs from the effective merchant fee term.",
-        "late": "Actual settlement date exceeds the effective merchant SLA.",
-        "disputed": "The purchase has linked dispute evidence in the source snapshot.",
-    }
-    return [explanations.get(reason, reason_label(reason)) for reason in reasons]
-
-
 def render_trace_view(
     engine: Any,
     params: Mapping[str, Any],
@@ -778,190 +730,84 @@ def render_trace_view(
 ) -> None:
     render_section(
         "Payment trace",
-        "Follow one completed merchant purchase through its effective term, "
-        "expected settlement, recorded evidence, and every SQL flag.",
-        "Step 3 · Explain",
+        "What should have arrived is on top. What was recorded is below.",
     )
     payment_id, trace = trace_payment_id(engine, params, requested_payment_id)
     if trace.empty:
-        st.info("No traceable exception is available for this scenario and scope.")
+        st.info("No payment had broken a rule by this date, so there's nothing to trace.")
         return
     if payment_id != requested_payment_id:
         if requested_payment_id:
             st.warning(
-                f"Payment `{requested_payment_id}` is not valid in this scenario. "
+                f"Payment `{requested_payment_id}` isn't part of this scenario. "
                 f"Showing `{payment_id}` instead."
             )
         update_location(payment_id=payment_id)
 
     row = trace.iloc[0].to_dict()
-    reasons = normalise_reasons(
-        first_present(row, ("exception_reasons",)), row
-    )
-    primary = str(
-        first_present(
-            row, ("primary_reason",), reasons[0] if reasons else "matched"
-        )
-    )
-
-    st.markdown(f"### `{escape(payment_id)}`")
-    st.markdown(reason_tags(reasons or [primary]), unsafe_allow_html=True)
-    render_lineage_diagram(row)
-    identity = st.columns(4)
-    identity[0].metric(
-        "Merchant", str(first_present(row, ("merchant_name",), "Not linked"))
-    )
-    identity[1].metric(
-        "Category",
-        str(first_present(row, ("merchant_category", "category"), "Not linked")),
-    )
-    identity[2].metric(
-        "Purchase date",
-        str(first_present(row, ("transaction_date", "purchase_date"), "Unknown")),
-    )
-    identity[3].metric("Primary label", reason_label(primary))
-
-    money_column, term_column = st.columns([1.15, 1])
-    with money_column:
-        st.subheader("Expected versus recorded")
-        money = trace_money_table(row)
-        if money.empty:
-            st.info("Money fields are not present in the trace result.")
-        else:
-            st.table(money)
-        transaction_currency = first_present(
-            row, ("transaction_currency", "currency"), "—"
-        )
-        settlement_currency = first_present(
-            row, ("settlement_currency",), "Missing"
-        )
-        st.caption(
-            f"Purchase currency: {transaction_currency} · "
-            f"Settlement currency: {settlement_currency}"
-        )
-    with term_column:
-        st.subheader("Applicable merchant term")
-        term_rows = {
-            "Effective from": first_present(
-                row,
-                ("term_valid_from", "valid_from", "effective_from"),
-                "—",
-            ),
-            "Effective to": first_present(
-                row,
-                ("term_valid_to", "valid_to", "effective_to"),
-                "Open-ended",
-            ),
-            "Fee rate": f"{first_present(row, ('fee_rate_bps',), '—')} bps",
-            "Settlement SLA": (
-                f"{first_present(row, ('settlement_sla_days', 'sla_days'), '—')} days"
-            ),
-            "Expected by": first_present(
-                row, ("expected_settlement_date",), "—"
-            ),
-            "Actually settled": first_present(
-                row,
-                ("actual_settlement_date", "settlement_date"),
-                "Missing",
-            ),
-        }
-        st.dataframe(
-            pd.DataFrame(
-                {
-                    "Field": term_rows.keys(),
-                    "Value": [str(value) for value in term_rows.values()],
-                }
-            ),
-            width="stretch",
-            hide_index=True,
-        )
-
-    st.subheader("Recorded evidence")
-    evidence_rows = {
-        "Transaction ID": first_present(row, ("transaction_id",), "—"),
-        "Account ID": first_present(row, ("account_id",), "—"),
-        "Settlement ID": first_present(row, ("settlement_id",), "Missing"),
-        "Settlement status": first_present(
-            row, ("settlement_status",), "Missing"
-        ),
-        "Settlement currency": first_present(
-            row, ("settlement_currency",), "Missing"
-        ),
-        "Linked review reason": first_present(
-            row, ("fraud_reason",), "None linked"
-        ),
-    }
-    st.dataframe(
-        pd.DataFrame(
-            {
-                "Field": evidence_rows.keys(),
-                "Value": [str(value) for value in evidence_rows.values()],
-            }
-        ),
-        width="stretch",
-        hide_index=True,
-    )
-
-    st.subheader("Why SQL flagged it")
-    if reasons:
-        for explanation in flag_explanations(reasons):
-            st.markdown(f"- {explanation}")
-    else:
-        st.success("This payment satisfies the settlement match contract.")
-    lineage_query = first_present(
-        row,
-        ("lineage_query_id", "query_id", "model_query_id"),
-        "payment_trace",
-    )
-    lineage_model = first_present(
-        row,
-        ("lineage_model", "sql_model"),
-        "int_settlement_reconciliation",
-    )
+    record = tally_record(row)
+    settled = record["foil"] is not None
+    label = {"matched": "Matched", "awaiting": "Not due yet"}.get(record["outcome"]) or reason_label(record["outcome"])
     st.markdown(
-        f'<div class="wb-query"><strong>Query ID:</strong> '
-        f"<code>{escape(str(lineage_query))}</code><br>"
-        f'<strong>Rule model:</strong> <code>{escape(str(lineage_model))}</code><br>'
-        "Flags are independent booleans. The primary label only supplies stable "
-        "queue order: missing → currency → amount → fee → late → disputed.</div>",
+        f'<div class="wb-verdict"><h3>{escape(payment_id)}: {escape(label)}</h3>'
+        f"<p>{escape(record['sentence'])}</p></div>",
         unsafe_allow_html=True,
     )
+    render_tally(record)
+    render_rules(row, settled)
 
-    with st.expander("Open complete trace row"):
+    st.subheader("Against the deadline")
+    render_deadline(row)
+
+    st.subheader("Expected and recorded")
+    st.table(trace_money_table(row).set_index("Measure"))
+    st.caption("On the stick, the amount is on the left and the fee on the right. A deep cut is five, a shallow one is one.")
+
+    st.subheader("The record")
+    since = long_date(row["term_valid_from"])
+    until = parse_date(row.get("term_valid_to"))
+    render_facts(
+        [
+            ("Merchant", str(first_present(row, ("merchant_name",), "Not linked")), record["merchantCategory"]),
+            ("Contract fee", format_percent(int(row["fee_rate_bps"]) / 10_000, places=2), f"Since {since}" + (f", until {long_date(until)}" if until else "")),
+            ("Account", str(first_present(row, ("account_id",), "Not linked")), ""),
+            ("Settlement", str(first_present(row, ("settlement_id",), "None recorded")), str(first_present(row, ("settlement_status",), ""))),
+            ("Linked review", str(first_present(row, ("fraud_reason",), "None")), ""),
+        ]
+    )
+
+    with st.expander("Where this comes from"):
+        st.markdown(
+            f"Query `{row['lineage_query_id']}`, rules from `{row['lineage_model']}`. Each rule is "
+            "checked on its own. When several break, the queue sorts by the first of: missing, "
+            "currency, amount, fee, late, disputed."
+        )
         st.dataframe(trace, width="stretch", hide_index=True)
-    with st.expander("Session-only review controls", expanded=True):
+    with st.expander("Review notes", expanded=True):
         render_review_panel(payment_id)
-
-    navigation = st.columns(2)
-    with navigation[0]:
-        st.button(
-            "Back to exception queue",
-            width="stretch",
-            on_click=navigate_to_view,
-            args=("exceptions",),
-        )
-    with navigation[1]:
-        st.link_button(
-            "Read the walkthrough",
-            CASE_STUDY_URL,
-            width="stretch",
-        )
+    st.button(
+        "Back to exception queue",
+        on_click=navigate_to_view,
+        args=("exceptions",),
+    )
 
 
 def render_catalog_view(engine: Any, metadata: Mapping[str, Any]) -> None:
     render_section(
         "Metric and model catalog",
-        "Audit the contract behind every public number: population, grain, "
-        "currency boundary, SQL model, quality status, and build identity.",
-        "Reference · Verify",
-    )
-    render_disclosure(
-        "This is a wholly synthetic demonstration snapshot. It contains no real "
-        "payments, credentials, personal data, operational write path, fraud model, "
-        "or business-impact claim."
+        "What each number means, where it comes from, and whether the data behind it holds up.",
     )
 
-    st.subheader("Build identity")
+    quality = run_query(engine, "quality_results", {})
+    if quality.empty:
+        st.info("Data-quality results are unavailable.")
+    else:
+        passed = int((quality["status"] == "pass").sum())
+        st.subheader(f"{passed} of {len(quality)} quality checks pass")
+        cuts = "".join(f'<i data-status="{escape(str(status))}"></i>' for status in quality["status"])
+        st.markdown(f'<div class="wb-checks" aria-hidden="true">{cuts}</div>', unsafe_allow_html=True)
+
+    st.subheader("Which version this is")
     metadata_rows = pd.DataFrame(
         {
             "Field": [
@@ -992,58 +838,70 @@ def render_catalog_view(engine: Any, metadata: Mapping[str, Any]) -> None:
     )
     st.dataframe(metadata_rows, width="stretch", hide_index=True)
 
-    st.subheader("Metric contracts")
+    st.subheader("What the numbers mean")
     metrics = run_query(engine, "catalog_metrics", {})
     if metrics.empty:
         st.info("Metric catalog rows are unavailable.")
     else:
-        st.dataframe(metrics, width="stretch", hide_index=True)
+        # A table rather than a grid, so every definition wraps and stays readable.
+        st.table(
+            pd.DataFrame(
+                [
+                    {
+                        "Metric": row["name"],
+                        "What it means": METRICS[row["metric_id"]]["definition"],
+                        "Counts": METRICS[row["metric_id"]]["population"],
+                        "One row per": METRICS[row["metric_id"]]["grain"],
+                        "SQL model": row["sql_model"],
+                    }
+                    for row in metrics.to_dict(orient="records")
+                ]
+            )
+            .set_index("Metric")
+        )
 
-    st.subheader("Canonical model chain")
+    st.subheader("SQL models, in the order they run")
     grains = pd.DataFrame(
-        [
-            ("int_expected_settlements", "one eligible completed merchant purchase"),
-            (
-                "int_settlement_reconciliation",
-                "one eligible purchase with independent flags",
-            ),
-            ("mart_daily_close", "processing date × currency"),
-            ("mart_exception_queue", "payment"),
-            ("mart_merchant_health", "merchant × date × currency"),
-            ("mart_payment_trace", "payment"),
-        ],
-        columns=["SQL model", "Grain"],
+        [(name, purpose, grain) for name, grain, purpose in MODELS],
+        columns=["SQL model", "What it does", "One row per"],
     )
-    st.table(grains)
+    st.table(grains.set_index("SQL model"))
 
-    st.subheader("Data-quality results")
-    quality = run_query(engine, "quality_results", {})
-    if quality.empty:
-        st.info("Data-quality result rows are unavailable.")
-    else:
-        st.dataframe(quality, width="stretch", hide_index=True)
+    if not quality.empty:
+        with st.expander("Show every quality check"):
+            st.dataframe(
+                display_frame(
+                    quality.assign(label=quality["check_id"].map(QUALITY_CHECKS)),
+                    ("label", "status", "checked_rows", "failing_rows"),
+                ),
+                width="stretch",
+                hide_index=True,
+                column_config={
+                    "label": st.column_config.TextColumn("Check", width="large"),
+                    "status": "Result",
+                    "checked_rows": st.column_config.NumberColumn("Rows checked", format="localized"),
+                    "failing_rows": "Rows failing",
+                },
+            )
 
     if MCP_PUBLIC_URL:
         with st.expander("Ask Claude about this snapshot (MCP)"):
             st.markdown(
-                "This query registry is also published as a read-only MCP server, "
-                "so Claude can list the registered queries, run one, or trace a "
-                "payment. It can't write SQL, and every call is logged."
+                "Claude can use the same queries through a read-only MCP server. It can list "
+                "them, run one or trace a payment. It can't write its own SQL, and every "
+                "call is logged."
             )
             st.code(MCP_PUBLIC_URL, language=None)
+            st.caption("The hosted server isn't live yet. The README shows how to run it locally.")
             st.caption(
                 "In Claude, add it under Settings → Connectors → Add custom connector. "
                 "In Claude Code: `claude mcp add --transport http settlement-gap <endpoint>`."
             )
 
-    st.info(
-        "Streamlit Community Cloud may ask you to wake this free application after "
-        "inactivity. Waking restores the same repository snapshot; it is not an incident."
-    )
-    links = st.columns(2)
-    links[0].link_button("Read the walkthrough", CASE_STUDY_URL, width="stretch")
-    links[1].link_button(
-        "Inspect the SQL repository", REPOSITORY_URL, width="stretch"
+    st.caption(
+        "The data is generated. There are no real payments or people in it. "
+        "Streamlit Community Cloud may ask you to wake this app after a quiet spell, and "
+        "it comes back with the same data."
     )
 
 
@@ -1089,6 +947,11 @@ if (
     update_location(scenario=selected_scenario_id, payment_id=None)
 
 option_by_id = {option.scenario_id: option for option in options}
+# Streamlit forgets a widget's value once a view stops drawing it. Touching the
+# value on every run keeps filters and dates when a reader comes back.
+for state_key in list(st.session_state):
+    if str(state_key).startswith(("exception_reason_filter_", "exception_text_filter_", "exception_sort_", "workbench_as_of_")):
+        st.session_state[state_key] = st.session_state[state_key]
 selected_scenario = option_by_id[selected_scenario_id]
 metadata = engine_metadata(analytics)
 default_as_of_date = (
@@ -1103,10 +966,10 @@ if as_of_state_key not in st.session_state:
 selected_as_of = parse_date(
     st.session_state[as_of_state_key]
 ) or default_as_of_date
+snapshot_date = parse_date(metadata.get("as_of_date")) or default_as_of_date
 metadata["as_of_date"] = selected_as_of.isoformat()
 
 render_header(metadata)
-render_lifecycle()
 
 active_view = canonical_view()
 if st.session_state.get("workbench_navigation") != active_view:
@@ -1121,96 +984,36 @@ st.radio(
     on_change=navigation_changed,
 )
 
-with st.sidebar:
-    st.markdown("## Investigation scope")
+if active_view != "catalog":
+    scenario_column, date_column = st.columns([2, 1])
     if st.session_state.get("workbench_scenario") != selected_scenario_id:
         st.session_state["workbench_scenario"] = selected_scenario_id
-    st.selectbox(
+    scenario_column.selectbox(
         "Synthetic scenario",
         options=list(option_by_id),
         format_func=lambda scenario_id: option_by_id[scenario_id].name,
-        help="Each scenario is deterministic and documented in the repository manifest.",
+        help="Four days I scripted in data/scenarios.json. None of them really happened.",
         key="workbench_scenario",
         on_change=scenario_changed,
     )
-    st.caption(selected_scenario.description)
-    render_disclosure("Synthetic scenario—not a real incident.")
-
-    selected_as_of = st.date_input(
+    selected_as_of = date_column.date_input(
         "As-of date",
         key=as_of_state_key,
-        help=(
-            "Re-evaluate missing and overdue rules at this date. "
-            "The source snapshot remains unchanged."
-        ),
+        min_value=selected_scenario.close_date,
+        max_value=snapshot_date,
+        format="DD/MM/YYYY",
+        help="See the day as it stood on this date. The data itself doesn't change.",
     )
+    st.caption(selected_scenario.description)
 
-    seed = run_query(
-        analytics,
-        "close_summary",
-        {
-            "scenario": selected_scenario_id,
-            "as_of_date": selected_as_of.isoformat(),
-        },
-        show_error=False,
-    )
-    currency_options = frame_currencies(seed)
-    if currency_options:
-        default_currency_index = (
-            currency_options.index(selected_scenario.default_currency)
-            if selected_scenario.default_currency in currency_options
-            else 0
-        )
-        selected_currency = st.selectbox(
-            "Currency",
-            currency_options,
-            index=default_currency_index,
-            key=f"workbench_currency_{selected_scenario_id}",
-        )
-    else:
-        selected_currency = None
-        st.caption("Currency options unavailable")
-
-    dataset_start, dataset_end = frame_date_bounds(seed)
-    if dataset_start and dataset_end:
-        selected_dates = st.date_input(
-            "Processing dates",
-            value=(dataset_start, dataset_end),
-            min_value=dataset_start,
-            max_value=dataset_end,
-            key=f"workbench_dates_{selected_scenario_id}",
-        )
-        if isinstance(selected_dates, tuple) and len(selected_dates) == 2:
-            selected_start, selected_end = selected_dates
-        elif isinstance(selected_dates, date):
-            selected_start = selected_end = selected_dates
-        else:
-            selected_start, selected_end = dataset_start, dataset_end
-    else:
-        selected_start = selected_end = selected_scenario.close_date
-        st.caption("Processing-date bounds unavailable")
-
-    st.divider()
-    st.link_button("Read the walkthrough", CASE_STUDY_URL, width="stretch")
-    st.button(
-        "Reset session-only reviews",
-        width="stretch",
-        on_click=reset_session_reviews,
-        key="reset_session_reviews",
-    )
-    if st.session_state.pop("review_reset_notice", False):
-        st.success("Session review state cleared.")
-
-params = filter_params(
-    selected_scenario_id,
-    selected_currency,
-    selected_start,
-    selected_end,
-    as_of_date=selected_as_of,
-)
+params = {
+    "scenario": selected_scenario_id,
+    "currency": selected_scenario.default_currency,
+    "as_of_date": selected_as_of.isoformat(),
+}
 
 if active_view == "close":
-    render_close_view(analytics, params, selected_currency)
+    render_close_view(analytics, params, selected_scenario_id)
 elif active_view == "exceptions":
     render_exceptions_view(analytics, params, selected_scenario_id)
 elif active_view == "trace":
@@ -1219,18 +1022,7 @@ elif active_view == "catalog":
     render_catalog_view(analytics, metadata)
 
 st.divider()
-deep_link = urlencode(
-    {
-        "view": active_view,
-        "scenario": selected_scenario_id,
-        **(
-            {"payment_id": query_value("payment_id")}
-            if active_view == "trace" and query_value("payment_id")
-            else {}
-        ),
-    }
-)
-st.caption(
-    "Synthetic demo snapshot · Session actions never mutate source data · "
-    f"Deep-link contract: `?{deep_link}`"
-)
+st.caption("Nothing you do here changes the data.")
+walkthrough, repository, _ = st.columns([1, 1, 2])
+walkthrough.link_button("Read the walkthrough", CASE_STUDY_URL, width="stretch")
+repository.link_button("See the SQL", REPOSITORY_URL, width="stretch")

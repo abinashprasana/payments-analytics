@@ -62,7 +62,9 @@ class WorkbenchStaticContractTests(unittest.TestCase):
             self.assertNotIn(blocked, self.ui_source)
         self.assertIn('run_query(engine, "close_summary"', self.app_source)
         self.assertIn('run_query(engine, "exception_queue"', self.app_source)
-        self.assertGreaterEqual(self.app_source.count('"payment_trace"'), 3)
+        self.assertIn('run_query(engine, "close_history"', self.app_source)
+        # Once for the requested payment, once for the fallback.
+        self.assertEqual(self.app_source.count('"payment_trace"'), 2)
 
     def test_deep_link_session_and_export_contracts_are_visible(self) -> None:
         for marker in (
@@ -74,31 +76,38 @@ class WorkbenchStaticContractTests(unittest.TestCase):
             '"Reset session-only reviews"',
             '"Export filtered evidence"',
             'mime="text/csv"',
-            "update the repository snapshot or simulate a real payment operation",
+            "nothing here acts on a real payment",
         ):
             self.assertIn(marker, self.app_source)
 
-    def test_compact_lifecycle_replaces_the_decorative_reactor(self) -> None:
-        for step in (
-            "Identify close",
-            "Filter exceptions",
-            "Trace payment",
-            "Export evidence",
-        ):
-            self.assertIn(step, self.ui_source)
+    def test_drawings_stay_small_and_local(self) -> None:
         combined = (self.app_source + self.ui_source).lower()
         self.assertNotIn("reactor", combined)
         self.assertNotIn("webgl", combined)
         self.assertNotIn("ogl", combined)
+        for name in ("tally", "counters"):
+            for suffix in ("js", "css"):
+                source = (PROJECT_DIR / "dashboard" / "components" / f"{name}.{suffix}").read_text(encoding="utf-8")
+                self.assertNotIn("http", source)
+                self.assertNotIn("innerHTML = data", source)
+
+    def test_both_surfaces_cut_the_same_notches(self) -> None:
+        """The tally is drawn twice, in TSX and in JS, from one set of measurements."""
+
+        site = (PROJECT_DIR / "site" / "src" / "components" / "tally.tsx").read_text(encoding="utf-8")
+        workbench = (PROJECT_DIR / "dashboard" / "components" / "tally.js").read_text(encoding="utf-8")
+        for zone in ("AMOUNT_ZONE", "FEE_ZONE"):
+            measures = [re.search(rf"const {zone} = (\{{.*?\}});", source).group(1) for source in (site, workbench)]
+            self.assertEqual(*measures)
 
     def test_accessibility_and_responsive_guards_remain(self) -> None:
         for marker in (
             ":focus-visible",
             "min-height: 44px",
-            "@media (max-width: 820px)",
+            "@media (max-width: 900px)",
             "prefers-reduced-motion: reduce",
             'aria-label="Snapshot metadata"',
-            'aria-label="Investigation workflow"',
+            'aria-label="Rules checked"',
         ):
             self.assertIn(marker, self.ui_source)
 
@@ -131,9 +140,9 @@ class WorkbenchStaticContractTests(unittest.TestCase):
 
     def test_brand_assets_are_safe_local_vectors(self) -> None:
         assets = (
-            "payment-observatory-mark.svg",
-            "payment-observatory-mark-compact.svg",
-            "payment-observatory-mark-mono.svg",
+            "settlement-gap-mark.svg",
+            "settlement-gap-mark-animated.svg",
+            "settlement-gap-tab.svg",
         )
         blocked_tags = {"script", "image", "text", "foreignObject"}
         for filename in assets:
@@ -147,6 +156,21 @@ class WorkbenchStaticContractTests(unittest.TestCase):
                 for name, value in element.attrib.items():
                     self.assertNotIn("href", name.lower())
                     self.assertNotIn("javascript:", value.lower())
+
+    def test_the_logo_is_one_shape_everywhere(self) -> None:
+        shape = re.findall(r' d="([^"]+)"', (BRAND_DIR / "settlement-gap-mark.svg").read_text(encoding="utf-8"))
+        self.assertEqual(len(shape), 2)
+        site = PROJECT_DIR / "site"
+        for path in (
+            BRAND_DIR / "settlement-gap-mark-animated.svg",
+            site / "public" / "brand" / "settlement-gap-logo-dark.svg",
+            site / "public" / "brand" / "settlement-gap-logo-light.svg",
+            site / "src" / "components" / "logo.tsx",
+            site / "src" / "app" / "opengraph-image.tsx",
+        ):
+            source = path.read_text(encoding="utf-8")
+            for half in shape:
+                self.assertIn(half, source, path.name)
 
 
 class WorkbenchAppTests(unittest.TestCase):
@@ -166,7 +190,7 @@ class WorkbenchAppTests(unittest.TestCase):
 
     def test_all_four_views_render_from_stable_deep_links(self) -> None:
         expected_headings = {
-            "close": "Close health by currency",
+            "close": "How the day closed",
             "exceptions": "Exception queue",
             "trace": "Payment trace",
             "catalog": "Metric and model catalog",
@@ -187,7 +211,7 @@ class WorkbenchAppTests(unittest.TestCase):
         ).run(timeout=120)
         self.assert_clean_run(app)
         self.assertEqual(location(app, "scenario"), "delayed_travel_gbp")
-        self.assertEqual(by_label(app.selectbox, "Currency").value, "GBP")
+        self.assertIn("GBP purchases", "\n".join(str(item.value) for item in app.markdown))
         self.assertEqual(by_label(app.date_input, "As-of date").value, date(2024, 10, 14))
 
         app.query_params["scenario"] = "missing_retail_cad"
@@ -197,7 +221,23 @@ class WorkbenchAppTests(unittest.TestCase):
             by_label(app.selectbox, "Synthetic scenario").value,
             "missing_retail_cad",
         )
-        self.assertEqual(by_label(app.selectbox, "Currency").value, "CAD")
+        self.assertIn("CAD purchases", "\n".join(str(item.value) for item in app.markdown))
+
+    def test_an_early_read_is_never_shown_as_clean(self) -> None:
+        app = new_app(view="close", scenario="stale_electronics_eur_fee")
+        by_label(app.date_input, "As-of date").set_value(date(2024, 11, 12)).run(timeout=120)
+        self.assert_clean_run(app)
+        page = "\n".join(str(item.value) for item in app.markdown)
+        self.assertIn("Too early to call", page)
+        self.assertNotIn("This close is clean", page)
+
+        app.query_params.update(view="trace", payment_id="536087")
+        app.run(timeout=120)
+        self.assert_clean_run(app)
+        page = "\n".join(str(item.value) for item in app.markdown)
+        self.assertIn("536087: Not due yet", page)
+        self.assertIn("Not checked yet", page)
+        self.assertNotIn("The halves close", page)
 
     def test_exception_filter_empty_state_and_csv_export(self) -> None:
         app = new_app(view="exceptions", scenario="delayed_travel_gbp")
@@ -213,9 +253,33 @@ class WorkbenchAppTests(unittest.TestCase):
         ).run(timeout=120)
         self.assert_clean_run(app)
         self.assertIn(
-            "No queue rows match the display filters. Clear them to continue.",
+            "Nothing matches those filters. Clear them to see the queue again.",
             [item.value for item in app.info],
         )
+
+    def test_filters_and_dates_survive_a_look_at_another_view(self) -> None:
+        app = new_app(view="exceptions", scenario="delayed_travel_gbp")
+        by_label(app.text_input, "Merchant or payment").input("travel").run(timeout=120)
+        by_label(app.date_input, "As-of date").set_value(date(2024, 10, 20)).run(timeout=120)
+        shown = next(item.value for item in app.caption if item.value.startswith("Showing"))
+        for view in ("trace", "catalog", "exceptions"):
+            app.radio[0].set_value(view).run(timeout=120)
+            self.assert_clean_run(app)
+        self.assertEqual(by_label(app.text_input, "Merchant or payment").value, "travel")
+        self.assertEqual(by_label(app.date_input, "As-of date").value, date(2024, 10, 20))
+        self.assertIn(shown, [item.value for item in app.caption])
+
+    def test_an_ordinary_day_is_not_reported_as_an_incident(self) -> None:
+        for scenario, line, tone in (
+            ("normal", "That&#x27;s normal for a day this size.", "attention"),
+            ("stale_electronics_eur_fee", "That&#x27;s more than an ordinary day should have.", "broken"),
+        ):
+            with self.subTest(scenario=scenario):
+                app = new_app(view="close", scenario=scenario)
+                self.assert_clean_run(app)
+                banner = next(str(item.value) for item in app.markdown if "wb-state" in str(item.value) and "need work" in str(item.value))
+                self.assertIn(line, banner)
+                self.assertIn(f'data-tone="{tone}"', banner)
 
     def test_invalid_trace_payment_falls_back_to_a_valid_payment(self) -> None:
         app = new_app(
@@ -227,7 +291,7 @@ class WorkbenchAppTests(unittest.TestCase):
         payment_id = location(app, "payment_id")
         self.assertTrue(payment_id.isdigit())
         self.assertIn(
-            f"Payment `not-an-id` is not valid in this scenario. Showing `{payment_id}` instead.",
+            f"Payment `not-an-id` isn't part of this scenario. Showing `{payment_id}` instead.",
             [item.value for item in app.warning],
         )
 
