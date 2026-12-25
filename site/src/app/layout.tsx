@@ -1,6 +1,5 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
-import "@fontsource-variable/ibm-plex-sans";
 import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/ibm-plex-mono/500.css";
 import "./globals.css";
@@ -8,16 +7,25 @@ import "./globals.css";
 import { publicConfig } from "@/lib/config";
 
 const displayFont = localFont({
-  src: "../../node_modules/@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2",
-  weight: "200 900",
+  src: "../../node_modules/@fontsource/faculty-glyphic/files/faculty-glyphic-latin-400-normal.woff2",
+  weight: "400",
   display: "swap",
-  variable: "--font-source-serif",
+  variable: "--font-faculty",
+});
+
+// Loaded like the headline face, so it is preloaded and its fallback is sized to
+// match. Otherwise the hero text re-wraps when the font lands.
+const bodyFont = localFont({
+  src: "../../node_modules/@fontsource-variable/ibm-plex-sans/files/ibm-plex-sans-latin-wght-normal.woff2",
+  weight: "100 700",
+  display: "swap",
+  variable: "--font-plex",
 });
 
 const title =
-  "The Settlement Gap — why completed payments go unreconciled, and the workbench that finds them";
+  "The Settlement Gap: why completed payments go unreconciled, and the workbench that finds them";
 const description =
-  "I traced why completed merchant purchases stop matching recorded settlement value, then built the workbench that does it live. Read the trace, then open the tool.";
+  "I traced why completed payments stop matching the money that arrives, then built a workbench that does the same check live.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(publicConfig.siteUrl),
@@ -38,7 +46,7 @@ export const metadata: Metadata = {
   icons: {
     icon: [
       {
-        url: `${publicConfig.siteUrl}/brand/payment-observatory-mark-mono.svg`,
+        url: `${publicConfig.siteUrl}/brand/settlement-gap-tab.svg`,
         type: "image/svg+xml",
       },
     ],
@@ -62,14 +70,14 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   colorScheme: "dark",
-  themeColor: "#0B0E12",
+  themeColor: "#14161D",
   width: "device-width",
   initialScale: 1,
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={displayFont.variable}>
+    <html lang="en" className={`${displayFont.variable} ${bodyFont.variable}`}>
       <body>
         <a className="skip-link" href="#main-content">Skip to the walkthrough</a>
         {children}

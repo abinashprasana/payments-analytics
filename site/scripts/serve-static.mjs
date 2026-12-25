@@ -1,6 +1,7 @@
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
+import { createGzip } from "node:zlib";
 
 const host = process.env.STATIC_HOST ?? "127.0.0.1";
 const port = Number.parseInt(process.env.STATIC_PORT ?? "3000", 10);
@@ -22,6 +23,7 @@ const contentTypes = {
   ".txt": "text/plain; charset=utf-8",
   ".woff": "font/woff",
   ".woff2": "font/woff2",
+  ".webp": "image/webp",
   ".xml": "application/xml; charset=utf-8",
 };
 
@@ -66,11 +68,18 @@ createServer((request, response) => {
     return;
   }
 
+  // GitHub Pages compresses text, so measure what a visitor really downloads.
+  const type = contentTypes[extname(candidate)] ?? "application/octet-stream";
+  const compress =
+    /^(text|application\/(json|xml))|svg/.test(type) &&
+    /\bgzip\b/.test(request.headers["accept-encoding"] ?? "");
   response.writeHead(200, {
     "Cache-Control": "no-store",
-    "Content-Type": contentTypes[extname(candidate)] ?? "application/octet-stream",
+    "Content-Type": type,
+    ...(compress ? { "Content-Encoding": "gzip", Vary: "Accept-Encoding" } : {}),
   });
-  createReadStream(candidate).pipe(response);
+  const file = createReadStream(candidate);
+  (compress ? file.pipe(createGzip()) : file).pipe(response);
 }).listen(port, host, () => {
   process.stdout.write(`Static export listening at http://${host}:${port}${basePath}/\n`);
 });

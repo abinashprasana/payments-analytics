@@ -49,7 +49,7 @@ export function McpSession({ ask }: { ask: AskEvidence }) {
           </div>
         </li>
         <li className="mcp-step" style={{ "--i": 2 } as React.CSSProperties}>
-          <span className="mcp-step__label">Result excerpt</span>
+          <span className="mcp-step__label">What came back</span>
           <pre className="mcp-json" tabIndex={0} aria-label="trace_payment result excerpt">
             <code>
               {"{\n"}
@@ -69,7 +69,7 @@ export function McpSession({ ask }: { ask: AskEvidence }) {
         </li>
       </ol>
       <figcaption id="mcp-session-caption">
-        One <code>trace_payment</code> call against this snapshot, with the answer written from the fields it returned. CI makes the same call on every push and fails if the result changes.
+        One real <code>trace_payment</code> call. The answer is written from the fields that came back. Every push repeats the call, and the build fails if the result changes.
       </figcaption>
     </figure>
   );

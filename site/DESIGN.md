@@ -12,10 +12,10 @@ It is not a tour of application views. It explains the metric contract, follows 
 
 The route has six anchored chapters (reduced from ten on 2026-09-28 because the page read as crowded):
 
-1. **Answer** (`#question`): the stakeholder question and the concise answer, shown once, in the hero.
-2. **Contract** (`#contract`): one ledger row per metric; population, currency, model and tolerance open on demand.
-3. **Data** (`#model`): the relational model, then the four scripted closes on one date axis with a single synthetic disclosure.
-4. **Investigation** (`#baseline`): three steps (`close_summary`, `segment_isolation` at `#isolation`, `exception_queue` at `#classification`). Each step pairs its argument with a figure that sticks beside it; SQL and full result tables open on demand. One payment trace closes the chapter.
+1. **Answer** (`#question`): the stakeholder question and the concise answer, shown once, under the hero tally.
+2. **Contract** (`#contract`): fit the halves, then one ledger row per metric; population, currency, model and tolerance open on demand.
+3. **Data** (`#model`): the two sides of the source model, then the four scripted closes on one date axis with a single synthetic disclosure.
+4. **Investigation** (`#baseline`): six steps beside the counter cloth, resting on `close_summary`, `segment_isolation` (`#isolation`) and `exception_queue` (`#classification`); SQL and full result tables open on demand. One payment trace closes the chapter.
 5. **Proof** (`#validation`): finding, action, decision and owner; the model chain; the quality-check count with the full list, the `EXPLAIN ANALYZE` target, reproduction commands and limits.
 6. **Use it** (`#ask`): the workbench deep link (`#workbench`) beside the MCP endpoint, then the replayed `trace_payment` call and the request path. The replay is a typographic call log in the ledger language, never mock application chrome, and its result fields are checked against the live tool by `mcp_server/tests/test_payload_parity.py`.
 
@@ -36,50 +36,12 @@ Chapter navigation follows that argument. Do not add the workbench’s four view
 
 ## Art direction
 
-The page should feel like a restrained analytical dossier: editorial, evidence-led, and materially connected to SQL work.
+Colour, type, motion and the meaning of each drawing are set in `../DESIGN.md`. On this page:
 
-- Visual variance: 6/10. Use asymmetry, captions, ruled ledgers, and dense evidence blocks to create character.
-- Motion: 5/10. Motion shows order, state or the direction of data: sections and ledgers reveal once, bars grow from zero in reading order, diagram connectors draw in, the scenario axis draws before its closes land, step rails fill as the reader scrolls, the MCP call steps through its log, and the refusal branch lights once. It is CSS or the authored inline script only, uses `--ease-out` or `--ease-state` (no bounce), animates only transform and opacity, and every effect has a static final state that `prefers-reduced-motion: reduce` shows immediately.
-- Density: 5/10. Preserve a readable long-form rhythm while allowing result tables and SQL to feel technical.
-- Keep the mineral midnight canvas, pale paper sections, copper emphasis, and sea-glass analytical signals.
-- Avoid generic fintech gradients, glass panels, floating card mosaics, oversized ornamental KPIs, stock banking imagery, coins, fake browser chrome, and decorative dashboards.
-
-The hero leads with the question and answer, not an illustration or a screenshot. The workbench appears as one panel with one deep link; there is no rendered preview of it.
-
-## Canonical tokens
-
-### Colour
-
-| Token | Value | Role |
-| --- | --- | --- |
-| Midnight mineral | `#141C22` | Main editorial canvas |
-| Primary ink | `#F1EEE8` | Headings and high-emphasis copy |
-| Supporting ink | `#A3B2B8` | Secondary copy and captions |
-| Paper | `#EEE9DF` | Contract and evidence sections |
-| Paper ink | `#172026` | Copy on paper sections |
-| Burnished copper | `#E4876D` | Identity, primary action, incident emphasis |
-| Sea glass | `#79C1C7` | Analytical route and query emphasis |
-| Settled | `#74CFAF` | Passing or settled state |
-| Delayed | `#E0AE68` | SLA and delay state |
-| Review | `#E8849A` | Disputed or failed state |
-
-Status colour is always paired with text. All combinations must pass WCAG AA.
-
-### Typography
-
-- Display: locally hosted Source Serif 4 Variable.
-- Reading and navigation: locally hosted IBM Plex Sans Variable.
-- SQL, IDs, and compact evidence labels: locally hosted IBM Plex Mono.
-- Use sentence case. Keep display copy editorial rather than slogan-like.
-- Use tabular numerals for analytical values.
-- No remote font or asset CDN is permitted.
-
-### Shape and spacing
-
-- Prefer alignment, spacing, and rules over card containers.
-- Keep radii modest and reserve them for interactive controls or contained evidence.
-- Maintain generous separation between arguments and tighter grouping within one query/result pair.
-- Tables may scroll inside a labelled container; the page itself must never overflow horizontally.
+- The hero is the tally of the traced payment. Its halves close as the reader scrolls, and the fee cuts turn red.
+- Grounds alternate wool and fleece by chapter. Contract and Proof are fleece.
+- The current chapter is a notch in the navigation rule.
+- Prefer alignment and rules over card containers. The page itself never scrolls sideways.
 
 ## Components
 
@@ -87,9 +49,21 @@ Status colour is always paired with text. All combinations must pass WCAG AA.
 
 Each public metric exposes its definition, population, grain, currency boundary, SQL model, and query ID. The displayed match tolerance is formatted from payload minor units.
 
-### Relational diagram
+### Fit the halves
 
-Render every payload entity and relationship in semantic HTML. Merchant terms remain separate effective-dated evidence. Missing settlement rows must remain conceptually visible through the left-join explanation.
+Seven real payments from the walkthrough's close, one per outcome. It works by button, keyboard and drag. Without script all seven are shown closed, each with its sentence.
+
+### Counter cloth
+
+One canvas counter for each payment on the close. It stays in view while the steps scroll, and each step names its layout in `data-cloth-step`. The canvas only moves what `closePayments` says; every figure is also in the text beside it.
+
+### Day stick
+
+One cut for each day around the close, as deep as the share of payments that broke a rule, with the control limit dashed across. It shows the fix landing. `dayHistory` comes from `close_history`.
+
+### Two sides and the model stick
+
+Source tables are grouped by the half they cut and meet at `transaction_id`. The SQL chain is one stick with one cut for each model.
 
 ### SQL and results
 

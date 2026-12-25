@@ -5,7 +5,7 @@ const workbenchURL = (
 ).replace(/\/$/, "");
 
 const viewHeadings = {
-  close: "Close health by currency",
+  close: "How the day closed",
   exceptions: "Exception queue",
   trace: "Payment trace",
   catalog: "Metric and model catalog",
@@ -88,6 +88,20 @@ test.describe("settlement operations workbench", () => {
     await expect(page.getByText(viewHeadings.close, { exact: true }).first()).toBeVisible();
   });
 
+  test("opens a trace from a counter on the cloth", async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name.startsWith("tablet"), "Covered at the widths either side.");
+    await openWorkbench(page, "close", "stale_electronics_eur_fee");
+    const counter = page.getByRole("button", { name: /^Trace payment 536087/ });
+    await counter.focus();
+    await expect(page.getByText(/^536087, Retail/)).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: "536087: Fee mismatch" })).toBeVisible({ timeout: 60_000 });
+    const toggle = page.getByRole("button", { name: "Pull the halves apart" });
+    await toggle.click();
+    await expect(page.getByRole("button", { name: "Fit the halves" })).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("payment_id")).toBe("536087");
+  });
+
   test("filters, exports, traces, and resets session-only evidence", async ({
     page,
   }, testInfo) => {
@@ -105,7 +119,7 @@ test.describe("settlement operations workbench", () => {
     await search.fill("__no_matching_payment__");
     await search.press("Enter");
     await expect(
-      page.getByText("No queue rows match the display filters. Clear them to continue.", {
+      page.getByText("Nothing matches those filters. Clear them to see the queue again.", {
         exact: true,
       }),
     ).toBeVisible();

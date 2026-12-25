@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import projectData from "../src/data/project-data.json";
+import { findOverlaps } from "./overlaps";
 
 const caseStudyURL = (
   process.env.CASE_STUDY_BASE_URL ??
@@ -70,7 +71,9 @@ test.describe("authored settlement walkthrough", () => {
       projectData.validation.explainQueryId,
     ]);
     for (const queryId of publicQueryIds) {
-      await expect(page.locator("code", { hasText: queryId }).first()).toBeVisible();
+      await expect(
+        page.locator("code", { hasText: queryId }).filter({ visible: true }).first(),
+      ).toBeVisible();
     }
 
     await expect(page.locator('main img[src*="/media/"]')).toHaveCount(0);
@@ -159,6 +162,178 @@ test.describe("authored settlement walkthrough", () => {
         .getByRole("navigation", { name: "Investigation chapters" })
         .getByRole("link", { name: "Investigation" }),
     ).toHaveAttribute("aria-current", "location");
+  });
+
+  test("fits a payment by button, keyboard and drag", async ({ page }) => {
+    await openCaseStudy(page);
+    const fit = page.locator("[data-fit]");
+    const tray = fit.locator("[data-fit-case]:not([hidden])");
+    const toggle = fit.locator("[data-fit-toggle]");
+    const status = fit.locator("[data-fit-status]");
+
+    for (const [index, tally] of projectData.tallies.entries()) {
+      await fit.locator("[data-fit-pick]").nth(index).click();
+      await expect(tray).toHaveAttribute("data-state", "apart");
+      await toggle.focus();
+      await page.keyboard.press("Enter");
+      await expect(tray).toHaveAttribute("data-state", "fitted");
+      await expect(tray.locator(".tally")).toHaveAttribute("data-outcome", tally.outcome);
+      await expect(status).toContainText(tally.sentence);
+      // The verdict must never sit on top of the wood.
+      await expect
+        .poll(async () => {
+          const settled = await tray.locator(".tally__foil").boundingBox();
+          return settled!.y + settled!.height - (await tray.locator(".fit__verdict").boundingBox())!.y;
+        })
+        .toBeLessThanOrEqual(2);
+    }
+
+    await expect(fit.locator("[data-fit-progress]")).toContainText("each broke a different rule");
+    await expect(fit.locator("[data-fit-pick]").first()).toContainText("Matched");
+
+    await fit.locator("[data-fit-pick]").first().click();
+    const foil = tray.locator(".tally__foil");
+    await foil.scrollIntoViewIfNeeded();
+    const box = (await foil.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 170, { steps: 6 });
+    await page.mouse.up();
+    await expect(tray).toHaveAttribute("data-state", "fitted");
+  });
+
+  test("moves the counters with the investigation", async ({ page }) => {
+    await openCaseStudy(page);
+    const steps = page.locator("[data-cloth-step]");
+    for (let index = 0; index < (await steps.count()); index += 1) {
+      const step = steps.nth(index);
+      await step.evaluate((el) => {
+        const line = window.innerHeight * (window.innerWidth < 900 ? 0.72 : 0.55);
+        window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - line + 40, behavior: "instant" });
+      });
+      await expect(page.locator("[data-cloth]")).toHaveAttribute(
+        "data-step",
+        (await step.getAttribute("data-cloth-step"))!,
+      );
+    }
+    await expect(page.locator(".cloth__labels")).toHaveText(`Payment ${projectData.trace.paymentId}`);
+  });
+
+  test("shows the day the fix landed", async ({ page }) => {
+    await openCaseStudy(page);
+    const days = page.locator("[data-days]");
+    await days.scrollIntoViewIfNeeded();
+    await expect(days.locator("li[data-note]")).toHaveCount(projectData.dayHistory.days.length);
+    const first = days.locator("li[data-note]").first();
+    await first.hover();
+    await expect(days.locator("output")).toHaveText((await first.getAttribute("data-note"))!);
+    await expectNoPageOverflow(page);
+  });
+
+  test("never stacks text while the wheel turns, down or up", async ({ page }) => {
+    await openCaseStudy(page);
+    const { width, height } = page.viewportSize()!;
+    await page.mouse.move(width / 2, height / 2);
+    const problems: string[] = [];
+    for (const direction of [1, -1]) {
+      let last = -1;
+      for (let turn = 0; turn < 400; turn += 1) {
+        await page.mouse.wheel(0, direction * 240);
+        await page.waitForTimeout(35);
+        const at = await page.evaluate(() => Math.round(window.scrollY));
+        for (const pair of await page.evaluate(findOverlaps)) problems.push(`${at}px: ${pair}`);
+        if (at === last) break;
+        last = at;
+      }
+    }
+    expect([...new Set(problems)]).toEqual([]);
+  });
+
+  test("keeps the hero closed once its scroll is over", async ({ page }) => {
+    // Laptop and wide-monitor windows, where the words are tight between the halves.
+    for (const [width, height] of [[1520, 746], [1366, 620], [1920, 960], [2560, 1300]]) {
+      await page.setViewportSize({ width, height });
+      await openCaseStudy(page);
+      expect(await page.evaluate(findOverlaps), `${width}x${height} at rest`).toEqual([]);
+      for (const past of [1, 40, 400]) {
+        await page.evaluate((extra) => {
+          const hero = document.querySelector<HTMLElement>(".hero")!;
+          const stage = document.querySelector<HTMLElement>(".hero__stage")!;
+          window.scrollTo({ top: hero.offsetHeight - stage.offsetHeight + extra, behavior: "instant" });
+        }, past);
+        await expect(page.locator(".hero__copy")).toHaveCSS("opacity", "0");
+        await expect(page.locator(".hero__finding")).toHaveCSS("opacity", "1");
+        const gap = await page.evaluate(() => {
+          const edge = (half: string) => document.querySelector(`.hero .tally__${half}`)!.getBoundingClientRect();
+          return Math.abs(edge("foil").top - edge("stock").bottom);
+        });
+        expect(gap, `${width}x${height}, ${past}px past the end`).toBeLessThan(2);
+      }
+    }
+  });
+
+  test("takes a visitor from the hero straight to a working tray", async ({ page }) => {
+    await openCaseStudy(page);
+    await page.getByRole("link", { name: "Fit the halves" }).click();
+    const nav = page.getByRole("navigation", { name: "Investigation chapters" });
+    await expect(nav.getByRole("link", { name: "Contract" })).toHaveAttribute("aria-current", "location");
+    const toggle = page.locator("[data-fit-toggle]");
+    if (page.viewportSize()!.width > 900) await expect(toggle).toBeInViewport({ ratio: 1 });
+    await toggle.click();
+    await expect(page.locator("[data-fit-case]:not([hidden])")).toHaveAttribute("data-state", "fitted");
+
+    // The menu names each chapter once it holds the middle of the window.
+    for (const { id, label } of projectData.navigation) {
+      await page.evaluate((section) => {
+        const top = document.getElementById(section)!.getBoundingClientRect().top + window.scrollY;
+        window.scrollTo({ top: top - window.innerHeight * 0.4, behavior: "instant" });
+      }, id);
+      const link = nav.getByRole("link", { name: label, exact: true });
+      await expect(link).toHaveAttribute("aria-current", "location");
+      if (id !== "question") await expect(link).toBeInViewport({ ratio: 0.9 });
+    }
+  });
+
+  test("opens a definition when a link points at it, clear of the header", async ({ page }) => {
+    await openCaseStudy(page);
+    await page.locator(".recommendation a").click();
+    const metric = page.locator(`#metric-${projectData.recommendation.successMetricId}`);
+    await expect(metric).toHaveAttribute("open", "");
+    await expect
+      .poll(async () => {
+        const nav = (await page.locator(".chapter-nav").boundingBox())!;
+        return Math.round((await metric.boundingBox())!.y - (nav.y + nav.height));
+      })
+      .toBeGreaterThanOrEqual(-1);
+    await expect(metric).toBeInViewport();
+  });
+
+  test("lands the logo with its gap open", async ({ page }) => {
+    await openCaseStudy(page);
+    const gap = () =>
+      page.locator(".brand .logo").evaluate((logo) => {
+        const edge = (half: string) => logo.querySelector(`.logo__${half}`)!.getBoundingClientRect();
+        return edge("lower").top - edge("upper").bottom;
+      });
+    // Six units of a 64 grid at 40px.
+    await expect.poll(gap).toBeCloseTo(3.75, 1);
+    await page.locator(".brand").hover();
+    await expect.poll(gap).toBeLessThan(0.2);
+  });
+
+  test("tells the whole story without script", async ({ browser }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop-1440", "One no-script audit is sufficient.");
+    const context = await browser.newContext({ javaScriptEnabled: false });
+    const page = await context.newPage();
+    await page.goto(caseStudyURL + "/");
+    for (const tally of projectData.tallies) {
+      await expect(page.locator(".fit").getByText(tally.sentence, { exact: true })).toBeVisible();
+    }
+    for (const step of await page.locator("[data-cloth-step]").all()) {
+      await expect(step).toHaveCSS("opacity", "1");
+    }
+    await expect(page.locator(".versus")).toBeVisible();
+    await context.close();
   });
 
   test("loads only local page assets", async ({ page }, testInfo) => {

@@ -14,6 +14,8 @@ const skipLocalServers =
 
 const viewports = [
   { name: "desktop-1440", width: 1440, height: 900 },
+  // A maximised browser on a scaled laptop screen: wide but short.
+  { name: "laptop-1520", width: 1520, height: 746 },
   { name: "desktop-1024", width: 1024, height: 900 },
   { name: "tablet-768", width: 768, height: 900 },
   { name: "mobile-390", width: 390, height: 844 },
@@ -21,10 +23,10 @@ const viewports = [
 
 export default defineConfig({
   testDir: "./e2e",
-  fullyParallel: false,
+  fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
-  workers: process.env.CI ? 1 : undefined,
+  workers: process.env.CI ? 3 : undefined,
   timeout: 120_000,
   expect: {
     timeout: 30_000,

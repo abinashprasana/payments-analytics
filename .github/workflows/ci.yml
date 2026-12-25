@@ -154,7 +154,7 @@ jobs:
         run: npm run build
 
   browser-smoke:
-    name: Browser smoke at four responsive widths
+    name: Browser smoke at five window sizes
     needs:
       - python
       - postgres-parity

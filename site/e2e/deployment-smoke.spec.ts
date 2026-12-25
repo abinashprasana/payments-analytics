@@ -59,7 +59,7 @@ test.describe("public free-tier deployment", () => {
     });
     const appFrame = page.frameLocator('iframe[title="streamlitApp"]');
     const ready = appFrame.getByRole("heading", {
-      name: "Find the close that did not close.",
+      name: "Settlement workbench",
       level: 1,
     });
     const sleeping = page.getByText(/app.*(?:sleep|hibernate)|wake.*app/i).first();

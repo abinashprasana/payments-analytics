@@ -1,55 +1,41 @@
-import Image from "next/image";
-
-import { ArchitectureDiagram } from "@/components/architecture-diagram";
 import { ChapterNav } from "@/components/chapter-nav";
-import { ErDiagram } from "@/components/er-diagram";
+import { CounterCloth } from "@/components/counter-cloth";
+import { FitTheHalves } from "@/components/fit-the-halves";
+import { Interactions } from "@/components/interactions";
+import { Logo } from "@/components/logo";
 import { McpFlow } from "@/components/mcp-flow";
 import { McpSession } from "@/components/mcp-session";
 import { ScenarioTimeline } from "@/components/scenario-timeline";
+import { DayStick, ModelStick, TwoSides } from "@/components/stick-diagrams";
+import { OutcomeGlyph, Tally } from "@/components/tally";
 import { assetUrl, publicConfig } from "@/lib/config";
-import { projectData, type Money } from "@/lib/project-data";
+import { countWord, formatDate, formatMoney, formatNumber, formatPercent, outcomeLabel } from "@/lib/format";
+import { projectData } from "@/lib/project-data";
 
-const numberFormat = new Intl.NumberFormat("en-IE");
-const dateFormat = new Intl.DateTimeFormat("en-IE", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  timeZone: "UTC",
-});
+const {
+  dailyClose, segmentFindings, exceptionSummary, investigationSteps, trace, tallies,
+  closePayments, recommendation, validation, evaluation, dataset, ask,
+} = projectData;
 
-const formatDate = (value: string) =>
-  dateFormat.format(new Date(`${value}T00:00:00Z`));
-const formatOptionalDate = (value: string | null) =>
-  value ? formatDate(value) : "Not recorded";
-const formatPercent = (basisPoints: number) => `${(basisPoints / 100).toFixed(2)}%`;
-const formatMoney = (money: Money) =>
-  new Intl.NumberFormat("en-IE", {
-    style: "currency",
-    currency: money.currency,
-    currencyDisplay: "narrowSymbol",
-  }).format(money.minorUnits / 100);
-const titleCase = (value: string) =>
-  value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+const selectedScenario = projectData.scenarios.find(({ id }) => id === projectData.selectedScenarioId)!;
+const stepById = Object.fromEntries(investigationSteps.map((step) => [step.id, step]));
+const successMetric = projectData.metricDefinitions.find(({ id }) => id === recommendation.successMetricId)!;
+const finalClose = dailyClose[dailyClose.length - 1];
+const unmatched = finalClose.eligibleCount - finalClose.matchedCount;
+const exceptionTotal = segmentFindings.reduce((sum, { exceptionCount }) => sum + exceptionCount, 0);
+const feeMismatches = exceptionSummary.find(({ id }) => id === "fee_mismatch")!;
+const worstSegment = [...segmentFindings].sort((a, b) => b.exceptionCount - a.exceptionCount)[0];
+const calmestSegment = [...segmentFindings].sort((a, b) => a.exceptionCount - b.exceptionCount)[0];
+const heroTally = tallies.find(({ paymentId }) => paymentId === trace.paymentId)!;
+const matchedTally = tallies.find(({ outcome }) => outcome === "matched")!;
+const qualityPassed = validation.qualityResults.filter(({ status }) => status === "pass").length;
+const reasons = [...projectData.primaryLabelPrecedence, "matched"];
 
-const selectedScenario = projectData.scenarios.find(
-  (scenario) => scenario.id === projectData.selectedScenarioId,
-)!;
-const baselineStep = projectData.investigationSteps.find(({ id }) => id === "baseline")!;
-const isolationStep = projectData.investigationSteps.find(({ id }) => id === "isolation")!;
-const classificationStep = projectData.investigationSteps.find(
-  ({ id }) => id === "classification",
-)!;
-const successMetric = projectData.metricDefinitions.find(
-  ({ id }) => id === projectData.recommendation.successMetricId,
-)!;
-const qualityPassed = projectData.validation.qualityResults.filter(
-  ({ status }) => status === "pass",
-).length;
 const workbenchUrl = (() => {
   const params = new URLSearchParams({
     view: "trace",
-    scenario: projectData.trace.scenarioId,
-    payment_id: projectData.trace.paymentId,
+    scenario: trace.scenarioId,
+    payment_id: trace.paymentId,
   });
   return `${publicConfig.workbenchUrl}/?${params.toString()}`;
 })();
@@ -67,9 +53,9 @@ const structuredData = JSON.stringify({
     },
     {
       "@type": "Dataset",
-      name: projectData.dataset.label,
-      version: projectData.dataset.version,
-      temporalCoverage: `${projectData.dataset.window.firstTransactionDate}/${projectData.dataset.window.lastTransactionDate}`,
+      name: dataset.label,
+      version: dataset.version,
+      temporalCoverage: `${dataset.window.firstTransactionDate}/${dataset.window.lastTransactionDate}`,
       description: selectedScenario.disclosure,
       distribution: {
         "@type": "DataDownload",
@@ -82,10 +68,10 @@ const structuredData = JSON.stringify({
 
 function QueryHeader({ queryId, model }: { queryId: string; model: string }) {
   return (
-    <div className="query-header">
+    <p className="query-header">
       <span>Query <code>{queryId}</code></span>
       <span>Model <code>{model}</code></span>
-    </div>
+    </p>
   );
 }
 
@@ -93,84 +79,54 @@ function SqlDetails({ sql, label }: { sql: string; label: string }) {
   return (
     <details className="reveal-details">
       <summary>Show the SQL</summary>
-      <pre className="sql-block" aria-label={label} tabIndex={0}>
-        <code>{sql}</code>
-      </pre>
+      <pre className="sql-block" aria-label={label} tabIndex={0}><code>{sql}</code></pre>
     </details>
   );
 }
 
-function SectionHeading({
-  id,
-  index,
-  title,
-  children,
-}: {
-  id: string;
-  index: string;
-  title: string;
-  children: React.ReactNode;
-}) {
+function SectionHeading({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
   return (
     <div className="section-heading">
-      <p className="kicker" aria-hidden="true">{index}</p>
-      <div>
-        <h2 id={id}>{title}</h2>
-        <p>{children}</p>
-      </div>
+      <h2 id={id}>{title}</h2>
+      <p>{children}</p>
     </div>
   );
 }
 
-function Step({
+function ClothStep({
+  layout,
   id,
-  number,
-  step,
+  title,
   children,
 }: {
+  layout: string;
   id?: string;
-  number: string;
-  step: typeof baselineStep;
+  title: string;
   children: React.ReactNode;
 }) {
   return (
-    <article className="step" id={id} aria-labelledby={`${step.id}-title`}>
-      <div className="step__text">
-        <span className="step__number" aria-hidden="true">{number}</span>
-        <p className="step__label">{step.label}</p>
-        <h3 id={`${step.id}-title`}>{step.question}</h3>
-        <p className="step__reading">{step.reading}</p>
-        <QueryHeader queryId={step.queryId} model={step.model} />
-        <SqlDetails sql={step.sql} label={`${step.label} SQL`} />
-      </div>
-      <div className="step__figure">{children}</div>
+    <article className="cloth-step" data-cloth-step={layout} id={id}>
+      <h3>{title}</h3>
+      {children}
     </article>
   );
 }
 
 export default function Home() {
-  const exceptionMax = Math.max(...projectData.exceptionSummary.map(({ count }) => count), 1);
-  const activeReasons = projectData.exceptionSummary.filter(({ count }) => count > 0);
-  const flagTotal = activeReasons.reduce((sum, { count }) => sum + count, 0);
-
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredData }} />
-
       <div className="scroll-progress" aria-hidden="true" />
 
       <header className="site-header">
         <a className="brand" href="#question" aria-label="The Settlement Gap, back to the top">
-          <Image
-            src={assetUrl("/brand/payment-observatory-mark-mono.svg")}
-            width={42}
-            height={42}
-            alt=""
-            priority
-          />
-          <span><strong>The Settlement Gap</strong><small>SQL investigation</small></span>
+          <Logo />
+          <span><strong>The Settlement Gap</strong><small>A reconciliation case study</small></span>
         </a>
         <nav className="site-header__nav" aria-label="Primary navigation">
+          <a className="text-link site-header__workbench" href={publicConfig.workbenchUrl} target="_blank" rel="noreferrer">
+            Workbench <span aria-hidden="true">↗</span>
+          </a>
           <a className="text-link" href={publicConfig.repositoryUrl} target="_blank" rel="noreferrer">
             Source <span aria-hidden="true">↗</span>
           </a>
@@ -178,53 +134,64 @@ export default function Home() {
       </header>
 
       <main id="main-content">
-        <section className="hero" id="question" aria-labelledby="hero-title">
-          <div className="hero__field" aria-hidden="true"><i /><i /></div>
-          <div className="hero__copy">
-            <p className="eyebrow"><span>Settlement reconciliation</span> SQL, DuckDB and PostgreSQL</p>
-            <h1 id="hero-title">The <em>Settlement Gap</em></h1>
-            <p className="hero__question">{projectData.question.stakeholder}</p>
+        <section id="question" aria-labelledby="hero-title">
+          <div className="hero">
+            <div className="hero__stage">
+              <div className="hero__copy">
+                <h1 id="hero-title">The Settlement Gap</h1>
+                <p className="hero__lede">Every payment has two halves: the money that should arrive, and the money that does. I went looking for the ones that don&apos;t fit.</p>
+                <div className="hero__actions">
+                  <a className="button button--primary" href="#fit">Fit the halves</a>
+                  <a className="button button--quiet" href="#ask">Try it live</a>
+                </div>
+              </div>
+              <div className="hero__tally" role="img" aria-label={`Payment ${trace.paymentId} drawn as a split tally stick. The halves agree on the amount but not on the fee.`}>
+                <Tally tally={heroTally} idPrefix="hero" />
+              </div>
+              <p className="hero__finding">
+                <strong>They almost match.</strong> {heroTally.sentence}
+              </p>
+            </div>
           </div>
 
-          <aside className="hero__brief" aria-label="The short answer">
-            <p className="kicker">Short answer</p>
-            <p className="hero__lede">{projectData.question.conciseAnswer}</p>
-            <div className="hero__actions">
-              <a className="button button--primary" href="#baseline">Follow the evidence <span aria-hidden="true">↓</span></a>
-              <a className="button button--quiet" href="#ask">Try it live</a>
+          <div className="answer">
+            <div className="section-shell answer__grid">
+              <div>
+                <h2>{projectData.question.stakeholder}</h2>
+                <p>{projectData.question.conciseAnswer}</p>
+              </div>
+              <dl aria-label="Dataset identity">
+                <div><dt>Data</dt><dd>{dataset.label}</dd><dd className="quiet">{dataset.version}</dd></div>
+                <div><dt>Period</dt><dd>{formatDate(dataset.window.firstTransactionDate)} to {formatDate(dataset.window.lastTransactionDate)}</dd><dd className="quiet">Read as of {formatDate(dataset.asOfDate)}</dd></div>
+                <div><dt>Purchases checked</dt><dd>{formatNumber(dataset.recordCounts.eligiblePurchases)}</dd></div>
+              </dl>
             </div>
-          </aside>
-
-          <dl className="evidence-strip" aria-label="Dataset identity">
-            <div><dt>Snapshot</dt><dd>{projectData.dataset.label}<span>{projectData.dataset.version}</span></dd></div>
-            <div><dt>As of</dt><dd>{formatDate(projectData.dataset.asOfDate)}<span>{formatDate(projectData.dataset.window.firstTransactionDate)} to {formatDate(projectData.dataset.window.lastTransactionDate)}</span></dd></div>
-            <div><dt>Population</dt><dd>{numberFormat.format(projectData.dataset.recordCounts.eligiblePurchases)}<span>eligible purchases</span></dd></div>
-          </dl>
+          </div>
         </section>
 
         <ChapterNav items={projectData.navigation} />
 
-        <section className="case-section case-section--paper" id="contract" aria-labelledby="contract-title">
+        <section className="case-section fleece" id="contract" aria-labelledby="contract-title">
           <div className="section-shell">
-            <SectionHeading id="contract-title" index="01" title="Agree on what a clean close means">
-              A status report calls a purchase done once the customer pays. Operations can only close the day when the money that arrives later matches the expected amount, currency, fee and deadline. These four metrics define that check. Refunds and transfers stay in the data but sit outside it.
+            <SectionHeading id="contract-title" title="What makes two halves match">
+              For centuries the English Exchequer recorded a payment by cutting notches into a stick and splitting it lengthways. Each side kept a half. To settle up, they put the two back together and checked that the cuts lined up. I do the same job in SQL. Here are {countWord(tallies.length)} payments from one day, so have a go.
             </SectionHeading>
 
+            <FitTheHalves tallies={tallies} />
+
+            <h3 className="ledger-title">Four numbers to check every day</h3>
             <div className="metric-ledger">
               {projectData.metricDefinitions.map((metric) => (
                 <details id={`metric-${metric.id}`} key={metric.id}>
                   <summary>
-                    <span className="metric-ledger__name">
-                      <strong>{metric.label}</strong>
-                      <code>{metric.queryId}</code>
-                    </span>
-                    <span className="metric-ledger__definition">{metric.definition}</span>
-                    <span className="metric-ledger__grain">{metric.grain}</span>
+                    <strong>{metric.label}</strong>
+                    <span>{metric.definition}</span>
                   </summary>
                   <dl>
-                    <div><dt>Population</dt><dd>{metric.population}</dd></div>
+                    <div><dt>Counts</dt><dd>{metric.population}</dd></div>
+                    <div><dt>One row per</dt><dd>{metric.grain}</dd></div>
                     <div><dt>Currency</dt><dd>{metric.currencyBoundary}</dd></div>
-                    <div><dt>Model</dt><dd><code>{metric.model}</code></dd></div>
+                    <div><dt>Where it lives</dt><dd><code>{metric.queryId}</code> <code>{metric.model}</code></dd></div>
                     {metric.toleranceMinorUnits === undefined ? null : (
                       <div><dt>Match tolerance</dt><dd>{formatMoney({ currency: selectedScenario.currency, minorUnits: metric.toleranceMinorUnits })}</dd></div>
                     )}
@@ -235,229 +202,218 @@ export default function Home() {
           </div>
         </section>
 
-        <section className="case-section section-shell" id="model" aria-labelledby="model-title">
-          <SectionHeading id="model-title" index="02" title="Two kinds of evidence, kept apart until the join">
-            The merchant contract says what a payment should cost. The settlement record says what it did cost. Effective dates pick the contract that applied on the purchase day, and a left join keeps a missing settlement visible instead of dropping the payment.
-          </SectionHeading>
+        <section className="case-section wool" id="model" aria-labelledby="model-title">
+          <div className="section-shell">
+            <SectionHeading id="model-title" title="Each half is cut from different tables">
+              One side knows what a payment should cost. The other knows what it did cost. They only meet in one join, and a payment with no settlement stays in the results with an empty half.
+            </SectionHeading>
+            <TwoSides entities={projectData.sourceModel.entities} relationships={projectData.sourceModel.relationships} />
 
-          <ErDiagram entities={projectData.sourceModel.entities} relationships={projectData.sourceModel.relationships} />
-
-          <div className="scenario-heading">
-            <h3>Four scripted closes, one cause each</h3>
-            <p>One ordinary day and three incidents, each with its own cause and reaching merchants in several categories. The walkthrough follows the {selectedScenario.kind} incident.</p>
+            <div className="scenario-heading">
+              <h3>One ordinary day and three bad ones</h3>
+              <p>Each bad day has a cause, and it hits whichever merchants that cause touches. The rest of this page follows the third one.</p>
+            </div>
+            <ScenarioTimeline scenarios={projectData.scenarios} selectedId={selectedScenario.id} disclosure={selectedScenario.disclosure} />
           </div>
-          <ScenarioTimeline
-            scenarios={projectData.scenarios}
-            selectedId={selectedScenario.id}
-            disclosure={selectedScenario.disclosure}
-          />
         </section>
 
-        <section className="case-section case-section--ink" id="baseline" aria-labelledby="baseline-chapter-title">
+        <section className="case-section wool wool--deep" id="baseline" aria-labelledby="baseline-chapter-title">
           <div className="section-shell">
-            <SectionHeading id="baseline-chapter-title" index="03" title="Follow one close from symptom to payment">
-              Three queries, each answering the question the last one raised. The chart stays beside its explanation while you read.
+            <SectionHeading id="baseline-chapter-title" title={`${formatNumber(finalClose.eligibleCount)} payments on the cloth`}>
+              The Exchequer did its sums by pushing counters around a ruled cloth. Here is every {selectedScenario.currency} purchase from {formatDate(selectedScenario.date)}, one counter each.
             </SectionHeading>
 
-            <div className="steps">
-              <Step number="1" step={baselineStep}>
-                <figure className="coverage-chart">
-                  <figcaption>Coverage for the {formatDate(selectedScenario.date)} close in {selectedScenario.currency}</figcaption>
-                  <div className="coverage-chart__plot" role="img" aria-label={`${selectedScenario.currency} settlement coverage by analysis date`}>
-                    {projectData.dailyClose.map((row) => (
-                      <div className={row.analysisAsOfDate === row.closeDate ? "is-incident" : ""} key={`${row.closeDate}-${row.analysisAsOfDate}`}>
-                        <time dateTime={row.analysisAsOfDate}>{formatDate(row.analysisAsOfDate)}</time>
-                        <span className="coverage-chart__track" aria-hidden="true">
-                          <i style={{ width: formatPercent(row.coverageBps) }} />
-                        </span>
-                        <strong>{formatPercent(row.coverageBps)}</strong>
-                      </div>
-                    ))}
-                  </div>
-                  <p className="figure-note">Same purchases, read again at later dates as settlements arrive.</p>
+            <div className="investigation">
+              <CounterCloth
+                payments={closePayments}
+                categories={segmentFindings.map(({ merchantCategory }) => merchantCategory)}
+                reasons={reasons}
+                tracedId={trace.paymentId}
+                description={`${finalClose.eligibleCount} payments as counters. ${unmatched} did not settle for the right amount, ${exceptionTotal} carry an exception, and ${feeMismatches.count} of those are fee mismatches.`}
+              />
+              <div className="cloth-steps">
+                <ClothStep layout="laid" title="Start with one day">
+                  <p>Every customer paid, so a status report would call all {formatNumber(finalClose.eligibleCount)} complete. Nothing looks wrong yet.</p>
+                </ClothStep>
+
+                <ClothStep layout="coverage" title="The headline number looks fine">
+                  <p>{formatNumber(finalClose.matchedCount)} payments settled for the right amount in the right currency, and {formatNumber(unmatched)} didn&apos;t. That&apos;s {formatPercent(finalClose.coverageBps)} coverage. It would be easy to stop here.</p>
+                  <QueryHeader queryId={stepById.baseline.queryId} model={stepById.baseline.model} />
                   <details className="reveal-details">
-                    <summary>Show the result table</summary>
-                    <div className="table-scroll" tabIndex={0} aria-label="Scrollable daily close result table">
+                    <summary>Show how it settled day by day</summary>
+                    <div className="table-scroll" tabIndex={0} role="region" aria-label="Scrollable daily close result table">
                       <table>
-                        <thead><tr><th>Purchase close</th><th>Read on</th><th>Currency</th><th>Eligible</th><th>Matched</th><th>Coverage</th><th>Overdue value</th><th>Fee delta</th></tr></thead>
+                        <thead><tr><th scope="col">Read on</th><th scope="col">Matched</th><th scope="col">Coverage</th><th scope="col">Overdue</th><th scope="col">Fee delta</th></tr></thead>
                         <tbody>
-                          {projectData.dailyClose.map((row) => (
-                            <tr key={`${row.closeDate}-${row.analysisAsOfDate}`}>
-                              <td>{formatDate(row.closeDate)}</td><td>{formatDate(row.analysisAsOfDate)}</td><td>{row.currency}</td>
-                              <td>{numberFormat.format(row.eligibleCount)}</td><td>{numberFormat.format(row.matchedCount)}</td>
-                              <td>{formatPercent(row.coverageBps)}</td><td>{formatMoney(row.overdueValue)}</td><td>{formatMoney(row.feeDelta)}</td>
+                          {dailyClose.map((row) => (
+                            <tr key={row.analysisAsOfDate}>
+                              <td>{formatDate(row.analysisAsOfDate)}</td>
+                              <td>{formatNumber(row.matchedCount)} of {formatNumber(row.eligibleCount)}</td>
+                              <td>{formatPercent(row.coverageBps)}</td>
+                              <td>{formatMoney(row.overdueValue)}</td>
+                              <td>{formatMoney(row.feeDelta)}</td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
                     </div>
                   </details>
-                </figure>
-              </Step>
+                  <SqlDetails sql={stepById.baseline.sql} label="Daily close SQL" />
+                </ClothStep>
 
-              <Step id="isolation" number="2" step={isolationStep}>
-                <figure className="segment-chart">
-                  <figcaption>Exceptions by merchant category, {selectedScenario.currency}</figcaption>
-                  <div className="segment-chart__plot">
-                    {projectData.segmentFindings.map((row) => (
-                      <div className={row.exceptionCount ? "has-exceptions" : ""} key={row.merchantCategory}>
-                        <span>{row.merchantCategory}</span>
-                        <span className="segment-chart__track" aria-hidden="true">
-                          <i style={{ width: formatPercent(row.exceptionRateBps) }} />
-                        </span>
-                        <strong>{numberFormat.format(row.exceptionCount)} of {numberFormat.format(row.eligibleCount)}</strong>
-                        <small>{row.exceptionCount ? titleCase(row.primaryReason) : "Clean"}</small>
-                      </div>
-                    ))}
-                  </div>
-                  <p className="figure-note">Bar length is the share of that category&apos;s payments with an exception.</p>
-                </figure>
-              </Step>
+                <ClothStep layout="exceptions" title={`${formatNumber(exceptionTotal)} payments say otherwise`}>
+                  <p>Now check the fee, the deadline and any disputes. Another {formatNumber(exceptionTotal - unmatched)} turn up. Coverage misses them because it only looks at the amount and the currency.</p>
+                </ClothStep>
 
-              <Step id="classification" number="3" step={classificationStep}>
-                <figure className="exception-figure">
-                  <figcaption>Reasons behind the {numberFormat.format(flagTotal)} flags</figcaption>
-                  <div className="exception-bars" aria-label={`Exception composition in ${selectedScenario.currency}`}>
-                    {projectData.exceptionSummary.map((reason) => (
-                      <div key={reason.id} className={reason.count ? "" : "is-zero"}>
-                        <span>{reason.label}</span>
-                        <span className="exception-bars__track" aria-hidden="true"><i style={{ width: `${Math.max((reason.count / exceptionMax) * 100, reason.count ? 3 : 0)}%` }} /></span>
-                        <strong>{numberFormat.format(reason.count)}</strong>
-                        <small>{formatMoney(reason.affectedValue)}</small>
-                      </div>
-                    ))}
-                  </div>
-                  <ol className="precedence" aria-label="Queue order for the primary label">
-                    {projectData.primaryLabelPrecedence.map((label) => <li key={label}>{titleCase(label)}</li>)}
-                  </ol>
-                  <p className="figure-note">
-                    {activeReasons.length === 1
-                      ? `One reason only: ${activeReasons[0].label.toLowerCase()}. The empty rows mean the query found nothing, not that data is missing.`
-                      : "A payment can sit in several rows. The queue order above only sorts; it never drops a flag."}
-                  </p>
-                </figure>
-              </Step>
+                <ClothStep layout="category" id="isolation" title="No one category is to blame">
+                  <p>Sort them by type of merchant and every row has some. {worstSegment.merchantCategory} has the most, {formatNumber(worstSegment.exceptionCount)} of {formatNumber(worstSegment.eligibleCount)}, and even {calmestSegment.merchantCategory} has {formatNumber(calmestSegment.exceptionCount)}. So it isn&apos;t a few bad merchants.</p>
+                  <QueryHeader queryId={stepById.isolation.queryId} model={stepById.isolation.model} />
+                  <details className="reveal-details">
+                    <summary>Show every category</summary>
+                    <ul className="count-list">
+                      {segmentFindings.map((row) => (
+                        <li key={row.merchantCategory}>
+                          <span>{row.merchantCategory}</span>
+                          <i style={{ "--share": row.exceptionRateBps / 10_000 } as React.CSSProperties} aria-hidden="true" />
+                          <strong>{formatNumber(row.exceptionCount)} of {formatNumber(row.eligibleCount)}</strong>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                  <SqlDetails sql={stepById.isolation.sql} label="Segment isolation SQL" />
+                </ClothStep>
+
+                <ClothStep layout="reason" id="classification" title={`${formatNumber(feeMismatches.count)} share one reason`}>
+                  <p>Sort them by what went wrong and one pile is far bigger than the others. The fee on record doesn&apos;t match the contract. The small piles are what any ordinary day looks like.</p>
+                  <QueryHeader queryId={stepById.classification.queryId} model={stepById.classification.model} />
+                  <details className="reveal-details" open>
+                    <summary>Show every reason and the money behind it</summary>
+                    <ul className="count-list count-list--reasons">
+                      {exceptionSummary.map((reason) => (
+                        <li key={reason.id}>
+                          <OutcomeGlyph outcome={reason.id} />
+                          <span>{outcomeLabel(reason.id)}</span>
+                          <strong>{formatNumber(reason.count)}</strong>
+                          <small>{formatMoney(reason.affectedValue)}</small>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="figure-note">A payment can break several rules, so these can add up to more than {formatNumber(exceptionTotal)}. The order only decides where it sits in the queue.</p>
+                  </details>
+                  <SqlDetails sql={stepById.classification.sql} label="Exception classification SQL" />
+                </ClothStep>
+
+                <ClothStep layout="lifted" title="Pick one up">
+                  <p>Payment <code>{trace.paymentId}</code> is a {formatMoney(trace.gross)} {trace.merchantCategory.toLowerCase()} purchase. It settled on time and for the right amount. Only the fee is wrong.</p>
+                </ClothStep>
+              </div>
             </div>
 
             <article className="trace-card" aria-labelledby="trace-title">
-              <div className="trace-card__heading">
-                <div><p className="kicker">One payment, end to end</p><h3 id="trace-title"><code>{projectData.trace.paymentId}</code></h3></div>
-                <div className="tag-list">{projectData.trace.flags.map((flag) => <span key={flag}>{titleCase(flag)}</span>)}</div>
-              </div>
-              <div className="trace-grid">
-                <dl>
-                  <div><dt>Completed</dt><dd>{formatDate(projectData.trace.transactionDate)}</dd></div>
-                  <div><dt>Scope</dt><dd>{projectData.trace.merchantCategory} in {projectData.trace.currency}</dd></div>
-                  <div><dt>Gross</dt><dd>{formatMoney(projectData.trace.gross)}</dd></div>
-                  <div><dt>Status</dt><dd>{titleCase(projectData.trace.status)}</dd></div>
-                </dl>
-                <dl>
-                  <div><dt>Contract</dt><dd>{formatDate(projectData.trace.applicableTerm.validFrom)} to {projectData.trace.applicableTerm.validTo ? formatDate(projectData.trace.applicableTerm.validTo) : "open ended"}</dd></div>
-                  <div><dt>Fee rate</dt><dd>{formatPercent(projectData.trace.applicableTerm.feeRateBps)}</dd></div>
-                  <div><dt>Expected fee</dt><dd>{formatMoney(projectData.trace.expectedFee)}</dd></div>
-                  <div><dt>Recorded fee</dt><dd>{formatMoney(projectData.trace.recordedFee)}</dd></div>
-                </dl>
-                <dl>
-                  <div><dt>Deadline</dt><dd>{numberFormat.format(projectData.trace.applicableTerm.settlementSlaDays)} days</dd></div>
-                  <div><dt>Due</dt><dd>{formatDate(projectData.trace.expectedSettlementDate)}</dd></div>
-                  <div><dt>Settled</dt><dd>{formatOptionalDate(projectData.trace.recordedSettlementDate)}</dd></div>
-                  <div><dt>Primary label</dt><dd>{titleCase(projectData.trace.primaryLabel)}</dd></div>
-                </dl>
-              </div>
-              <p className="trace-card__why">{projectData.trace.whyFlagged}</p>
-              <QueryHeader queryId={projectData.trace.queryId} model={projectData.trace.model} />
+              <header>
+                <h3 id="trace-title">Payment <code>{trace.paymentId}</code></h3>
+                <p className="trace-card__flags">{trace.flags.map((flag) => <span className="flag" key={flag}><OutcomeGlyph outcome={flag} /> {outcomeLabel(flag)}</span>)}</p>
+              </header>
+              <Tally tally={heroTally} idPrefix="trace" />
+              <dl className="trace-grid">
+                <div><dt>Paid</dt><dd>{formatDate(trace.transactionDate)}</dd><dd className="quiet">{formatMoney(trace.gross)}, {trace.merchantCategory}</dd></div>
+                <div><dt>Contract in force</dt><dd>{formatPercent(trace.applicableTerm.feeRateBps)} fee</dd><dd className="quiet">Since {formatDate(trace.applicableTerm.validFrom)}</dd></div>
+                <div><dt>Fee expected</dt><dd>{formatMoney(trace.expectedFee)}</dd></div>
+                <div className="is-broken"><dt>Fee recorded</dt><dd>{formatMoney(trace.recordedFee)}</dd></div>
+                <div><dt>Due</dt><dd>{formatDate(trace.expectedSettlementDate)}</dd><dd className="quiet">{formatNumber(trace.applicableTerm.settlementSlaDays)}-day deadline</dd></div>
+                <div><dt>Settled</dt><dd>{trace.recordedSettlementDate ? formatDate(trace.recordedSettlementDate) : "Not recorded"}</dd></div>
+              </dl>
+              <p className="trace-card__why">{trace.whyFlagged}</p>
+              <QueryHeader queryId={trace.queryId} model={trace.model} />
             </article>
           </div>
         </section>
 
-        <section className="case-section section-shell" id="validation" aria-labelledby="validation-title">
-          <SectionHeading id="validation-title" index="04" title="What to do, and why the number holds">
-            The finding turns into one action with an owner. The same SQL runs on DuckDB and PostgreSQL, and quality checks run before anything is published.
-          </SectionHeading>
+        <section className="case-section fleece" id="validation" aria-labelledby="validation-title">
+          <div className="section-shell">
+            <SectionHeading id="validation-title" title="Fix the fee table, then watch the fee">
+              {projectData.question.operationalDecision}
+            </SectionHeading>
 
-          <div className="recommendation-grid">
-            <article><span>Finding</span><p>{projectData.recommendation.finding}</p></article>
-            <article><span>Action</span><p>{projectData.recommendation.action}</p></article>
-            <dl>
-              <div><dt>Decision</dt><dd>{projectData.question.operationalDecision}</dd></div>
-              <div><dt>Owner</dt><dd>{projectData.recommendation.owner}</dd></div>
-              <div><dt>Watch</dt><dd><a href={`#metric-${successMetric.id}`}>{successMetric.label}</a></dd></div>
-            </dl>
-          </div>
+            <div className="recommendation">
+              <article><h3>What happened</h3><p>{recommendation.finding}</p></article>
+              <article><h3>What to do</h3><p>{recommendation.action}</p></article>
+              <dl>
+                <div><dt>Who owns it</dt><dd>{recommendation.owner}</dd></div>
+                <div><dt>What to watch</dt><dd><a href={`#metric-${successMetric.id}`}>{successMetric.label}</a></dd></div>
+              </dl>
+            </div>
 
-          <ArchitectureDiagram engines={projectData.reproduction.compatibilityEngines} models={projectData.models} />
+            <DayStick history={projectData.dayHistory} closeDate={selectedScenario.date} />
 
-          <div className="proof-grid">
-            <div>
-              <p className="proof-grid__stat">
-                <strong>{qualityPassed} of {projectData.validation.qualityResults.length}</strong>
-                <span>quality checks pass on this snapshot</span>
-              </p>
-              <details className="reveal-details">
-                <summary>Show every check</summary>
-                <ul className="quality-list">
-                  {projectData.validation.qualityResults.map((result) => (
-                    <li key={result.checkId}>
-                      <span className={`quality-status quality-status--${result.status}`}>{result.status}</span>
-                      <span>{result.label}</span>
-                      <code>{result.checkId}</code>
-                    </li>
-                  ))}
+            <div className="proof-heading">
+              <h3>Why you can trust the numbers</h3>
+              <p>The same SQL runs on {projectData.reproduction.compatibilityEngines.join(" and ")}. This page, the workbench and the Claude server only show what it returns.</p>
+            </div>
+            <ModelStick models={projectData.models} />
+
+            <div className="proof-grid">
+              <div>
+                <h4>{qualityPassed} of {validation.qualityResults.length} quality checks pass</h4>
+                <div className="check-stick" aria-hidden="true" data-seen>
+                  {validation.qualityResults.map(({ checkId, status }, index) => <i data-status={status} style={{ "--i": index } as React.CSSProperties} key={checkId} />)}
+                </div>
+                <details className="reveal-details">
+                  <summary>Show every check</summary>
+                  <ul className="quality-list">
+                    {validation.qualityResults.map((result) => (
+                      <li key={result.checkId}><span>{result.label}</span><strong>{result.status}</strong></li>
+                    ))}
+                  </ul>
+                </details>
+                <details className="reveal-details">
+                  <summary>Show the query behind the queue</summary>
+                  <QueryHeader queryId={validation.explainQueryId} model={validation.explainModel} />
+                  <pre className="sql-block" aria-label="EXPLAIN ANALYZE example" tabIndex={0}><code>{validation.explainSql}</code></pre>
+                  <ol className="plain-list">{validation.plan.map((step) => <li key={step}>{step}</li>)}</ol>
+                </details>
+              </div>
+              <div>
+                <h4>Run it yourself</h4>
+                <ol className="command-list">
+                  {projectData.reproduction.commands.map((command) => <li key={command}><code>{command}</code></li>)}
+                </ol>
+              </div>
+              <div>
+                <h4>What it can&apos;t tell you</h4>
+                <ul className="plain-list">
+                  {projectData.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}
                 </ul>
-              </details>
-              <details className="reveal-details">
-                <summary>Show the query plan target</summary>
-                <QueryHeader queryId={projectData.validation.explainQueryId} model={projectData.validation.explainModel} />
-                <pre className="sql-block" aria-label="EXPLAIN ANALYZE example" tabIndex={0}><code>{projectData.validation.explainSql}</code></pre>
-                <ol className="plain-list">{projectData.validation.plan.map((step) => <li key={step}>{step}</li>)}</ol>
-              </details>
-            </div>
-            <div>
-              <p className="kicker">Reproduce</p>
-              <ol className="command-list">
-                {projectData.reproduction.commands.map((command) => <li key={command}><code>{command}</code></li>)}
-              </ol>
-            </div>
-            <div>
-              <p className="kicker">Limits</p>
-              <ul className="plain-list">
-                {projectData.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}
-              </ul>
+              </div>
             </div>
           </div>
         </section>
 
-        <section className="case-section case-section--ink" id="ask" aria-labelledby="ask-title">
+        <section className="case-section wool" id="ask" aria-labelledby="ask-title">
           <div className="section-shell">
-            <SectionHeading id="ask-title" index="05" title="Trace it yourself, or ask Claude">
-              The analysis above ran once. The same query registry also powers a live workbench and a read-only MCP server, so you can check any payment in the four scripted closes.
+            <SectionHeading id="ask-title" title="Trace it yourself, or ask Claude">
+              Everything you&apos;ve just read came from one set of queries. The workbench runs them live and Claude can call them too, so you can check any payment from the four days yourself.
             </SectionHeading>
 
             <div className="use-grid">
               <div className="use-panel" id="workbench">
-                <p className="kicker">Workbench</p>
-                <h3>Open payment <code>{projectData.trace.paymentId}</code> in the workbench</h3>
-                <p>Filter the queue, open a payment and read the rule that flagged it. Review notes are session-only and never change the snapshot.</p>
+                <h3>Open payment <code>{trace.paymentId}</code> in the workbench</h3>
+                <p>Filter the queue, fit a payment&apos;s halves and see which rule it broke. Any notes you make are session-only and never touch the data.</p>
                 <a className="button button--primary" href={workbenchUrl} target="_blank" rel="noreferrer">Trace this payment <span aria-hidden="true">↗</span></a>
                 <small>{projectData.workbench.sleepDisclosure}</small>
               </div>
 
-              <div className="use-panel use-panel--ask">
-                <p className="kicker">Ask Claude</p>
-                <h3>Plain-English questions, answered through the same queries</h3>
+              <div className="use-panel">
+                <h3>Ask Claude in plain English</h3>
+                <p>Three read-only tools: {ask.tools.map((tool, index) => (
+                  <span key={tool.name}>{index ? ", " : ""}<code>{tool.name}</code></span>
+                ))}. None of them takes SQL.</p>
                 <div className="mcp-endpoint">
-                  <div className="mcp-endpoint__field">
-                    <code id="mcp-endpoint-url">{publicConfig.mcpUrl}</code>
-                    <button type="button" className="mcp-copy" data-copy="mcp-endpoint-url" hidden>Copy</button>
-                  </div>
-                  <p className="mcp-endpoint__status" aria-live="polite" data-copy-status />
+                  <code id="mcp-endpoint-url">{publicConfig.mcpUrl}</code>
+                  <button type="button" className="mcp-copy" data-copy="mcp-endpoint-url" hidden>Copy</button>
                 </div>
-                <p className="mcp-tool-line">
-                  Three read-only tools:{" "}
-                  {projectData.ask.tools.map((tool, index) => (
-                    <span key={tool.name}>{index ? ", " : ""}<code>{tool.name}</code></span>
-                  ))}. None of them accepts SQL.
-                </p>
+                <p className="mcp-endpoint__status" aria-live="polite" data-copy-status />
+                <small>The hosted server isn&apos;t live yet. For now, run it on your own machine with the last command under How to connect.</small>
                 <details className="reveal-details">
                   <summary>How to connect</summary>
                   <dl className="mcp-clients">
@@ -465,48 +421,64 @@ export default function Home() {
                     <div><dt>Claude Code</dt><dd><code>claude mcp add --transport http settlement-gap {publicConfig.mcpUrl}</code></dd></div>
                     <div><dt>Local, no network</dt><dd><code>cd mcp_server &amp;&amp; uv run settlement-gap-mcp</code></dd></div>
                   </dl>
-                  <table className="mcp-tools">
-                    <caption className="visually-hidden">Tools the server exposes</caption>
-                    <thead><tr><th scope="col">Tool</th><th scope="col">What it returns</th></tr></thead>
-                    <tbody>
-                      {projectData.ask.tools.map((tool) => (
-                        <tr key={tool.name}><th scope="row"><code>{tool.name}</code></th><td>{tool.purpose}</td></tr>
-                      ))}
-                    </tbody>
-                  </table>
                 </details>
-                {projectData.evaluation ? (
-                  <p className="mcp-eval">
-                    Tested live with <code>{projectData.evaluation.model}</code>: through these tools it answered{" "}
-                    <strong>{projectData.evaluation.toolPath.correct} of {projectData.evaluation.toolPath.total}</strong> questions
-                    correctly. Writing its own SQL against the raw tables, it got{" "}
-                    <strong>{projectData.evaluation.ownSql.correct} of {projectData.evaluation.ownSql.total}</strong>.{" "}
-                    <a href={`${publicConfig.repositoryUrl}#-mcp-evaluation`} target="_blank" rel="noreferrer">How it was measured <span aria-hidden="true">↗</span></a>
-                  </p>
-                ) : null}
-                <p className="mcp-scope">The free server sleeps when idle, so the first call can take 30 to 60 seconds.</p>
               </div>
             </div>
 
-            <McpSession ask={projectData.ask} />
+            {evaluation ? (
+              <figure className="versus" data-seen>
+                <h3>Can&apos;t a model just write its own SQL?</h3>
+                {[
+                  { label: "Using these queries", ...evaluation.toolPath },
+                  { label: "Writing its own SQL", ...evaluation.ownSql },
+                ].map((path) => (
+                  <div className="versus__row" key={path.label}>
+                    <span>{path.label}</span>
+                    <span className="versus__stick" aria-hidden="true">
+                      {Array.from({ length: path.total }, (_, index) => <i data-cut={index < path.correct} style={{ "--i": index } as React.CSSProperties} key={index} />)}
+                    </span>
+                    <strong>{path.correct} of {path.total}</strong>
+                  </div>
+                ))}
+                <figcaption>
+                  I asked <code>{evaluation.model}</code> the same {evaluation.toolPath.total} questions both ways. That was on the previous dataset, {evaluation.datasetVersion}, and I haven&apos;t rerun it on the current one.{" "}
+                  <a href={`${publicConfig.repositoryUrl}#-mcp-evaluation`} target="_blank" rel="noreferrer">How I measured it <span aria-hidden="true">↗</span></a>
+                </figcaption>
+              </figure>
+            ) : null}
+
+            <McpSession ask={ask} />
             <McpFlow />
           </div>
         </section>
       </main>
 
-      <footer className="site-footer">
-        <div><Image src={assetUrl("/brand/payment-observatory-mark-mono.svg")} width={34} height={34} alt="" /><span>The Settlement Gap</span></div>
-        <p>
-          <span>{projectData.dataset.label}</span>
-          <span>{projectData.dataset.version}</span>
-          <span>As of {formatDate(projectData.dataset.asOfDate)}</span>
-          <span>Build <code>{projectData.build.commitSha}</code></span>
-        </p>
-        <div className="site-footer__links">
-          <a href={publicConfig.repositoryUrl} target="_blank" rel="noreferrer">Source on GitHub <span aria-hidden="true">↗</span></a>
-          <a href="#question">Back to top <span aria-hidden="true">↑</span></a>
+      <footer className="site-footer wool wool--deep">
+        <picture>
+          <source media="(max-width: 700px)" srcSet={assetUrl("/art/bundle-sm.webp")} />
+          <img className="site-footer__art" src={assetUrl("/art/bundle.webp")} width={1800} height={1013} alt="" loading="lazy" decoding="async" />
+        </picture>
+        <div className="section-shell">
+          <div className="site-footer__fit">
+            <Tally tally={matchedTally} idPrefix="end" />
+            <p><strong>Payment {matchedTally.paymentId}.</strong> {matchedTally.sentence}</p>
+          </div>
+          <Logo className="site-footer__logo" />
+          <p className="site-footer__name">The Settlement Gap</p>
+          <p>Designed and built by Abinash Prasana Selvanathan. All data is synthetic.</p>
+          <p className="site-footer__build">
+            <span>{dataset.label}</span>
+            <span>{dataset.version}</span>
+            <span>As of {formatDate(dataset.asOfDate)}</span>
+            <span>Build <code>{projectData.build.commitSha}</code></span>
+          </p>
+          <p className="site-footer__links">
+            <a href={publicConfig.repositoryUrl} target="_blank" rel="noreferrer">Source on GitHub <span aria-hidden="true">↗</span></a>
+            <a href="#question">Back to top <span aria-hidden="true">↑</span></a>
+          </p>
         </div>
       </footer>
+      <Interactions />
     </>
   );
 }
