@@ -36,7 +36,7 @@ Unchecked boxes are deliberate release gates, not claims of failure. Record auto
 ### Local quality gates
 
 - [x] Python tests, site lint, TypeScript check, static build, and generated-artifact drift checks pass.
-- [x] Browser checks pass at 1440, 1024, 768, and 390px, including keyboard and reduced motion.
+- [x] Browser checks pass at 1440, 1024, 768 and 390px and at 1520 by 746, including keyboard and reduced motion.
 - [x] Lighthouse budgets and accessible table alternatives remain green.
 - [x] The release-candidate commit was verified on local `main` before the owner approved pushing it.
 - [x] A local annotated v2 release tag is created without deleting the prior rollback tag.
@@ -61,7 +61,9 @@ The PostgreSQL parity command requires the local database settings documented in
 Recorded local verification for the first release candidate (old data version): 52 Python tests passed; SQL parity covered 4 as-of dates, 28 model counts, 272 exception rows, 9,672 daily aggregates, 42,016 category aggregates, and 183 public-query rows; Playwright passed 17 applicable checks across the four target widths with 19 intentional project/scope skips; Lighthouse scored 98 performance and 100 accessibility with 2.10 s LCP and 0.0021 CLS.
 
 
-Recorded local verification for the current data version (2026-09-28): 92 Python tests and 34 MCP server tests passed; SQL parity covered 4 as-of dates, 40 model counts, 143,355 exception rows, 10,748 daily aggregates, 85,940 category aggregates, 1,617,001 feature and screen rows, and 235 public-query rows, with decimals compared to one unit in the 6th place; the generator reproduced byte-identical CSVs and passed its per-close checks (all six reasons on every scenario close, every category with at least 8 payments and one exception); Playwright passed 21 checks across the four target widths with 19 intentional scope skips; Lighthouse scored 95 performance and 100 accessibility with 2.40 s LCP and 0.0052 CLS; both MCP eval dry runs scored 100%; the engine builds in 2.8 s with about 90 MB in DuckDB. A live model evaluation followed on 2026-09-30: 15 of 45 questions before Groq's free-tier daily limit, with results and limits in the README.
+Recorded local verification for the tally-stick redesign (2026-12-25, dataset v6): 124 Python tests and 39 MCP server tests passed; both MCP eval dry runs completed; Playwright passed on the walkthrough at five window sizes, including a full wheel scroll that fails on overlapping text, and on the workbench at the same five; axe found no violations on either app; Lighthouse scored 93 to 98 performance and 100 accessibility with 0 CLS. SQL parity was last run locally on the v6 models, which have not changed since, and runs in CI.
+
+Recorded local verification for data version 5 (2026-09-28): 92 Python tests and 34 MCP server tests passed; SQL parity covered 4 as-of dates, 40 model counts, 143,355 exception rows, 10,748 daily aggregates, 85,940 category aggregates, 1,617,001 feature and screen rows, and 235 public-query rows, with decimals compared to one unit in the 6th place; the generator reproduced byte-identical CSVs and passed its per-close checks (all six reasons on every scenario close, every category with at least 8 payments and one exception); Playwright passed 21 checks across the four target widths with 19 intentional scope skips; Lighthouse scored 95 performance and 100 accessibility with 2.40 s LCP and 0.0052 CLS; both MCP eval dry runs scored 100%; the engine builds in 2.8 s with about 90 MB in DuckDB. A live model evaluation followed on 2026-09-30: 15 of 45 questions before Groq's free-tier daily limit, with results and limits in the README.
 
 ## Phase B — owner-approved publication
 
