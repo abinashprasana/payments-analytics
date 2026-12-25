@@ -9,4 +9,4 @@ The Settlement Gap keeps prior work available without presenting it as a competi
 | [`legacy-sql-v1`](legacy-sql-v1/README.md) | Original eight portfolio queries | Misleading revenue/CLV/window definitions |
 | [`immersive-dashboard-v1`](immersive-dashboard-v1/README.md) | Pandas analytics, UI shell, and OGL reactor | Duplicated business logic and decorative-first journey |
 
-The checkpoint commit before these retirements is `b7fa498`.
+The checkpoint commit before these retirements is `29a28ca`.

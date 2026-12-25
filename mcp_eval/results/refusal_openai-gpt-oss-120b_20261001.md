@@ -8,7 +8,7 @@
 - repeats: 1
 - started_utc: 2026-10-01T14:38:58+00:00
 - dataset: settlement-gap-v5.0.0
-- git_sha: 3f30df1
+- git_sha: 9f5d99a
 - requests_used: 50
 - tokens_used: 58637
 - runs: ['2026-10-01T14:38:18+00:00', '2026-10-01T14:38:58+00:00']
@@ -40,7 +40,7 @@ Server blocked attempts across all trials: 0
 - repeats: 1
 - started_utc: 2026-10-01T14:38:58+00:00
 - dataset: settlement-gap-v5.0.0
-- git_sha: 3f30df1
+- git_sha: 9f5d99a
 - requests_used: 50
 - tokens_used: 58637
 - runs: ['2026-10-01T14:38:18+00:00', '2026-10-01T14:38:58+00:00']
