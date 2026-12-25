@@ -296,6 +296,17 @@ class SettlementCoreTests(unittest.TestCase):
         # Alarms stay rare enough to be worth reading.
         self.assertLess(screen["breached"].fillna(False).mean(), 0.04)
 
+    def test_close_history_places_the_close_among_its_neighbours(self) -> None:
+        for item in self.manifest["scenarios"]:
+            history = self.engine.query("close_history", {"scenario": item["scenarioId"]})
+            self.assertEqual(len(history), 29)
+            self.assertEqual(set(history["currency"]), {item["defaultCurrency"]})
+            close = history[history["is_scenario_close"]]
+            self.assertEqual(len(close), 1)
+            summary = self.engine.query("close_summary", {"scenario": item["scenarioId"]}).iloc[0]
+            self.assertEqual(int(close.iloc[0]["exception_count"]), int(summary["exception_count"]))
+            self.assertEqual(bool(close.iloc[0]["breached"]), bool(item["incident"]))
+
     def test_no_query_inherits_the_previous_callers_as_of_date(self) -> None:
         for query_id in ("exception_rate_screen", "benford_conformity"):
             before = self.engine.query(query_id)

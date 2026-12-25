@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from scripts.analytics_engine import AnalyticsEngine
+from scripts.wording import METRICS, QUALITY_CHECKS
 from scripts.generate_artifacts import (
     DEFAULT_OUTPUT,
     PRIMARY_PRECEDENCE,
@@ -48,6 +49,9 @@ class CaseStudyArtifactTests(unittest.TestCase):
                 "exceptionSummary",
                 "primaryLabelPrecedence",
                 "trace",
+                "tallies",
+                "closePayments",
+                "dayHistory",
                 "ask",
                 "evaluation",
                 "recommendation",
@@ -91,7 +95,7 @@ class CaseStudyArtifactTests(unittest.TestCase):
             list(PRIMARY_PRECEDENCE),
         )
         self.assertIn(
-            "36 payments on this GBP close classify as late",
+            "36 GBP payments settled late",
             next(
                 item["expectedSignal"]
                 for item in self.payload["scenarios"]
@@ -133,9 +137,50 @@ class CaseStudyArtifactTests(unittest.TestCase):
         )
         self.assertIn("311 of 326", self.payload["question"]["conciseAnswer"])
         self.assertIn(
-            "fee-mismatch exceptions",
+            "45 of the 326 have the wrong fee",
             self.payload["question"]["conciseAnswer"],
         )
+
+    def test_tallies_and_cloth_repeat_what_sql_decided(self) -> None:
+        close = self.payload["dailyClose"][-1]
+        cloth = self.payload["closePayments"]
+        self.assertEqual(len(cloth), close["eligibleCount"])
+        self.assertEqual(sum(p["matched"] for p in cloth), close["matchedCount"])
+        self.assertEqual(
+            {row["merchantCategory"]: row["exceptionCount"] for row in self.payload["segmentFindings"]},
+            {
+                category: sum(p["reason"] != "matched" for p in cloth if p["category"] == category)
+                for category in {p["category"] for p in cloth}
+            },
+        )
+        by_id = {p["id"]: p for p in cloth}
+        tallies = self.payload["tallies"]
+        self.assertEqual(len({t["outcome"] for t in tallies}), 7)
+        for tally in tallies:
+            self.assertEqual(by_id[tally["paymentId"]]["reason"], tally["outcome"])
+            self.assertEqual(tally["foil"] is None, tally["outcome"] == "missing")
+            self.assertEqual(
+                tally["flags"], [] if tally["outcome"] == "matched" else [tally["outcome"]]
+            )
+        fee = next(t for t in tallies if t["outcome"] == "fee_mismatch")
+        self.assertEqual(fee["paymentId"], self.payload["trace"]["paymentId"])
+
+    def test_day_history_shows_the_fix_landing(self) -> None:
+        history = self.payload["dayHistory"]
+        days = {day["date"]: day for day in history["days"]}
+        close = self.payload["dailyClose"][-1]
+        self.assertEqual(days[close["closeDate"]]["eligibleCount"], close["eligibleCount"])
+        for day in days.values():
+            self.assertEqual(day["overLimit"], day["exceptionRateBps"] > day["limitBps"], day)
+        before = [d["exceptionRateBps"] for k, d in days.items() if k <= history["incidentEnd"]]
+        after = [d["exceptionRateBps"] for k, d in days.items() if k > history["incidentEnd"]]
+        # The page says the problem stopped when the incident did.
+        self.assertLess(max(after), min(before))
+
+    def test_plain_wording_covers_every_metric_and_check(self) -> None:
+        with AnalyticsEngine(repo_root=PROJECT_ROOT, build_sha="test") as engine:
+            self.assertEqual(set(engine.query("catalog_metrics")["metric_id"]), set(METRICS))
+            self.assertEqual(set(engine.query("quality_results")["check_id"]), set(QUALITY_CHECKS))
 
     def test_every_public_money_value_carries_its_currency_in_minor_units(self) -> None:
         money_values: list[tuple[dict[str, object], str]] = []
@@ -182,7 +227,7 @@ class CaseStudyArtifactTests(unittest.TestCase):
         self.assertEqual({row["status"] for row in results}, {"pass"})
         self.assertTrue(all(row["checkedRows"] > 0 for row in results))
         self.assertTrue(
-            any("does not claim a parity result" in text for text in self.payload["limitations"])
+            any("tested separately, by scripts/check_sql_parity.py" in text for text in self.payload["limitations"])
         )
 
     def test_checked_in_analytical_content_has_not_drifted(self) -> None:

@@ -15,7 +15,6 @@ from dashboard.workbench_ui import (
     format_minor_units,
     format_percent,
     normalise_reasons,
-    reason_tags,
     scenario_options,
     trace_money_table,
 )
@@ -48,7 +47,7 @@ class WorkbenchPresentationTests(unittest.TestCase):
         self.assertTrue(result["Expected"].str.startswith("EUR ").all())
         self.assertTrue(result["Recorded"].str.startswith("GBP ").all())
 
-    def test_reason_tags_keep_sql_precedence_and_deduplicate(self) -> None:
+    def test_reasons_keep_sql_precedence_and_deduplicate(self) -> None:
         reasons = normalise_reasons(
             "disputed,late,missing,fee_mismatch,late,currency_mismatch"
         )
@@ -62,8 +61,6 @@ class WorkbenchPresentationTests(unittest.TestCase):
                 "disputed",
             ],
         )
-        tags = reason_tags(reasons)
-        self.assertLess(tags.index("Missing settlement"), tags.index("Late settlement"))
 
     def test_reason_fallback_reads_independent_sql_flags(self) -> None:
         row = {

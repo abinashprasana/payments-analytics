@@ -26,6 +26,18 @@ export interface NavigationItem {
   label: string;
 }
 
+export interface DayHistory {
+  incidentEnd: string;
+  days: {
+    date: string;
+    eligibleCount: number;
+    exceptionCount: number;
+    exceptionRateBps: number;
+    limitBps: number;
+    overLimit: boolean;
+  }[];
+}
+
 export interface MetricDefinition {
   id: string;
   label: string;
@@ -146,6 +158,38 @@ export interface WorkbenchView {
   purpose: string;
 }
 
+export type Outcome =
+  | "matched" | "missing" | "currency_mismatch" | "amount_mismatch"
+  | "fee_mismatch" | "late" | "disputed";
+
+export interface TallySide {
+  currency: string;
+  grossMinorUnits: number;
+  feeMinorUnits: number;
+}
+
+/** One real payment as two halves: what the contract expects (stock) and what
+ *  was recorded (foil, null when nothing arrived). SQL decided the outcome. */
+export interface Tally {
+  paymentId: string;
+  outcome: Outcome;
+  flags: string[];
+  merchantCategory: string;
+  dueDate: string;
+  settledDate: string | null;
+  stock: TallySide;
+  foil: TallySide | null;
+  sentence: string;
+}
+
+export interface ClosePayment {
+  id: string;
+  category: string;
+  reason: Outcome;
+  matched: boolean;
+  grossMinorUnits: number;
+}
+
 /** One real trace_payment call, replayed by the "Ask Claude" chapter. The MCP
  *  server's parity test asserts `result` equals the live tool output. */
 export interface AskEvidence {
@@ -201,6 +245,9 @@ export interface CaseStudyDataV2 {
   exceptionSummary: ExceptionReason[];
   primaryLabelPrecedence: string[];
   trace: TraceEvidence;
+  tallies: Tally[];
+  closePayments: ClosePayment[];
+  dayHistory: DayHistory;
   ask: AskEvidence;
   evaluation: EvaluationSummary | null;
   recommendation: {

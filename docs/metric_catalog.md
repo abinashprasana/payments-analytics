@@ -55,6 +55,7 @@ Staging models validate and type source columns before the intermediate models r
 | --- | --- | --- |
 | `scenario_options` | none | Versioned synthetic scenarios and their investigation dates. |
 | `close_summary` | `scenario`; optional `currency`, dates, `as_of_date` | Rows from the currency-specific daily-close mart. |
+| `close_history` | `scenario`; optional `as_of_date` | The scenario's close among the two weeks either side in the same currency, with exception rate and control limit. |
 | `segment_isolation` | `scenario`; optional `currency`, dates, `as_of_date` | Category-level root-cause evidence for one close. |
 | `exception_queue` | `scenario`; optional `currency`, dates, `as_of_date` | Sortable payment-level exceptions with all reason flags. |
 | `payment_trace` | `scenario`, `payment_id`; optional `as_of_date` | One payment's transaction, term, settlement, expected-versus-recorded money, and rule lineage. |

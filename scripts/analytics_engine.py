@@ -38,6 +38,7 @@ SOURCE_TABLES = (
     "settlements",
     "fraud_flags",
 )
+HISTORY_DAYS = 14
 VALID_CURRENCIES = frozenset({"EUR", "GBP", "AUD", "CAD"})
 
 QUERY_PARAMETERS: dict[str, frozenset[str]] = {
@@ -45,6 +46,7 @@ QUERY_PARAMETERS: dict[str, frozenset[str]] = {
     "close_summary": frozenset(
         {"scenario", "currency", "start_date", "end_date", "as_of_date"}
     ),
+    "close_history": frozenset({"scenario", "as_of_date"}),
     "segment_isolation": frozenset(
         {"scenario", "currency", "start_date", "end_date", "as_of_date"}
     ),
@@ -71,6 +73,7 @@ QUERY_PARAMETERS: dict[str, frozenset[str]] = {
 QUERY_REQUIRED: dict[str, frozenset[str]] = {
     "scenario_options": frozenset(),
     "close_summary": frozenset({"scenario"}),
+    "close_history": frozenset({"scenario"}),
     "segment_isolation": frozenset({"scenario"}),
     "exception_queue": frozenset({"scenario"}),
     "payment_trace": frozenset({"scenario", "payment_id"}),
@@ -331,6 +334,32 @@ ORDER BY r.close_date, r.currency
 """
         return self.connection.execute(sql, [as_of] + scope_values).df()
 
+    def _close_history(self, params: Mapping[str, Any]) -> pd.DataFrame:
+        """The scenario's close among its neighbours, two weeks either side."""
+
+        scenario = self._scenarios[params["scenario"]]
+        close_date = self._date(scenario["closeDate"], "closeDate")
+        window = dt.timedelta(days=HISTORY_DAYS)
+        return self.connection.execute(
+            """
+SELECT
+    s.close_date, s.currency, d.eligible_count, d.matched_count,
+    d.exception_count, d.awaiting_count, d.coverage_rate, s.exception_rate,
+    s.rolling_mean_exception_rate, s.control_limit_upper, s.breached,
+    s.close_date = CAST(? AS DATE) AS is_scenario_close,
+    CAST(? AS DATE) AS as_of_date
+FROM mart_quality_screens AS s
+INNER JOIN mart_daily_close AS d
+    ON d.close_date = s.close_date AND d.currency = s.currency
+WHERE s.currency = ? AND s.close_date BETWEEN ? AND ?
+ORDER BY s.close_date
+""",
+            [
+                close_date, self._as_of(params), scenario["defaultCurrency"],
+                close_date - window, close_date + window,
+            ],
+        ).df()
+
     def _segment_isolation(self, params: Mapping[str, Any]) -> pd.DataFrame:
         as_of = self._as_of(params)
         scope, scope_values = self._scope(params)
@@ -555,6 +584,7 @@ ORDER BY check_id
         dispatch = {
             "scenario_options": lambda _: self._scenario_options(),
             "close_summary": self._close_summary,
+            "close_history": self._close_history,
             "segment_isolation": self._segment_isolation,
             "exception_queue": self._exception_queue,
             "payment_trace": self._payment_trace,

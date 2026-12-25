@@ -36,6 +36,7 @@ RULE_SOURCE = "sql/models/20_int_settlement_reconciliation.sql"
 QUERY_INFO: dict[str, tuple[str, str]] = {
     "scenario_options": ("Scenarios", "Versioned synthetic scenarios and their investigation dates."),
     "close_summary": ("Daily close summary", "Rows from the currency-specific daily-close mart."),
+    "close_history": ("Close history", "The scenario's close among the two weeks either side, with exception rate and control limit."),
     "segment_isolation": ("Segment isolation", "Category-level root-cause evidence for one close."),
     "exception_queue": ("Exception queue", "Payment-level exceptions with all reason flags, in priority order."),
     "payment_trace": ("Payment trace", "One payment's transaction, term, settlement, expected-versus-recorded money, and rule lineage."),

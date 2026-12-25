@@ -25,6 +25,15 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from scripts.analytics_engine import AnalyticsEngine, SOURCE_TABLES
 
 from mcp_eval.metrics import paired_accuracy  # noqa: E402
+from scripts.wording import METRICS, MODELS, QUALITY_CHECKS  # noqa: E402
+from scripts.tally import (  # noqa: E402
+    display_money as _display_money,
+    integer as _integer,
+    iso_date as _date,
+    long_date as _long_date,
+    missing as _missing,
+    tally_record,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -52,59 +61,52 @@ REASON_NARRATIVE = {
     "late": {
         "count_field": "late_count",
         "success_metric": "overdue_value",
-        "reason_noun": "late-settlement",
         "reason_label": "late payments",
-        "outcome": (
-            "{count} of them settled after their deadline and are flagged "
-            "as late exceptions."
-        ),
-        "finding_lede": (
-            "went through the settlement partner that stopped processing, and "
-            "the rest are everyday holds. Amounts, currency and fees still "
-            "agree; only the timing broke"
+        "question": "Why did so many {currency} payments from {date} settle late?",
+        "outcome": "{count} of the {eligible} missed their deadline.",
+        "finding": (
+            "{count} {currency} payments from {date} settled late, across {categories} categories. "
+            "Most went through the settlement partner that stopped processing. The rest were "
+            "ordinary holds. The amounts, currencies and fees are all right."
         ),
         "action": (
-            "Chase the partner for the stalled batch, keep the late flags for "
-            "SLA reporting, and export the filtered evidence for operations."
+            "Chase the partner for the stalled batch. Keep the late flags for deadline "
+            "reporting, then export the list and send it to operations."
         ),
     },
     "fee_mismatch": {
         "count_field": "fee_mismatch_count",
         "success_metric": "fee_delta",
-        "reason_noun": "fee-mismatch",
         "reason_label": "fee mismatches",
+        "question": "Why do so many {currency} payments from {date} have the wrong fee?",
         "outcome": (
-            "{count} of them still carry fee-mismatch exceptions, most because "
-            "the recorded fee kept the old schedule after the merchant's new "
-            "contract began."
+            "It wasn't. {count} of the {eligible} have the wrong fee, mostly because their "
+            "merchants had moved to a new contract and were still charged the old rate."
         ),
-        "finding_lede": (
-            "belong to merchants repriced on 1 Oct whose new rate never reached "
-            "the processor's fee table, and the rest are everyday cross-border "
-            "fee pass-throughs. Amounts and currency still agree"
+        "finding": (
+            "{count} {currency} payments from {date} have the wrong fee, across {categories} "
+            "categories. Most belong to merchants whose rate changed on 1 Oct, but the "
+            "processor's fee table never got the new one. The rest are ordinary cross-border charges."
         ),
         "action": (
-            "Update the processor's fee table, recompute the fee on every "
-            "repriced merchant's payments since the repricing, and export the "
-            "filtered evidence for operations."
+            "Update the fee table, then recalculate the fee on everything those merchants "
+            "have taken since the change. Export the list and send it to operations."
         ),
     },
     "missing": {
         "count_field": "missing_count",
         "success_metric": "overdue_value",
-        "reason_noun": "missing-settlement",
         "reason_label": "missing settlements",
-        "outcome": (
-            "{count} of them never settled within their deadline and are "
-            "flagged as missing exceptions."
-        ),
-        "finding_lede": (
-            "were in one acquirer's settlement file, and that file never "
-            "arrived; the rest are everyday compliance holds"
+        "question": "Why did so many {currency} payments from {date} never settle?",
+        "outcome": "{count} of the {eligible} had passed their deadline with nothing to show for it.",
+        "finding": (
+            "{count} {currency} payments from {date} never settled, across {categories} categories. "
+            "Most were in one acquirer's settlement file, and that file never arrived. The rest "
+            "were ordinary compliance holds."
         ),
         "action": (
-            "Ask the acquirer to resend the file, confirm whether the money is "
-            "delayed or lost, and export the filtered evidence for operations."
+            "Ask the acquirer to resend the file and find out whether the money is delayed or "
+            "lost. Export the list and send it to operations."
         ),
     },
 }
@@ -136,28 +138,6 @@ ORDER BY priority_rank, gross_minor_units DESC, payment_id;""",
 }
 
 
-def _missing(value: Any) -> bool:
-    return value is None or bool(pd.isna(value))
-
-
-def _integer(value: Any) -> int:
-    if _missing(value):
-        return 0
-    return int(round(float(value)))
-
-
-def _date(value: Any) -> str | None:
-    if _missing(value):
-        return None
-    if isinstance(value, str):
-        return value[:10]
-    if isinstance(value, dt.datetime):
-        return value.date().isoformat()
-    if isinstance(value, dt.date):
-        return value.isoformat()
-    return str(value)[:10]
-
-
 def _money(currency: str, minor_units: Any) -> dict[str, Any]:
     return {"currency": currency, "minorUnits": _integer(minor_units)}
 
@@ -175,18 +155,16 @@ def _scenario_copy(item: dict[str, Any]) -> dict[str, Any]:
         "fee_mismatch": "fee mismatch",
         "missing": "missing settlement",
     }[reason]
-    readable_reason = reason.replace("_", " ")
     if count:
+        happened = {
+            "late": "settled late", "fee_mismatch": "have the wrong fee", "missing": "never arrived",
+        }[reason]
         expected = (
-            f"{count} payments on this {item['defaultCurrency']} close classify "
-            f"as {readable_reason}, most of them from the incident, spread "
-            f"across categories and led by {item['focusCategory']}."
+            f"{count} {item['defaultCurrency']} payments {happened}, most of them because of "
+            f"the incident. {item['focusCategory']} has the most."
         )
     else:
-        expected = (
-            "No incident. The close still carries the everyday mix of "
-            "exceptions any day has."
-        )
+        expected = "Nothing unusual happened. A few payments still went wrong, as they do on any day."
     return {
         "id": item["scenarioId"],
         "label": item["name"],
@@ -196,8 +174,8 @@ def _scenario_copy(item: dict[str, Any]) -> dict[str, Any]:
         "merchantCategory": item["focusCategory"],
         "expectedSignal": expected,
         "disclosure": (
-            "Scripted incidents from data/scenarios.json, applied to "
-            "generated traffic. None of them is a real incident."
+            "I scripted these incidents in data/scenarios.json and ran them over "
+            "generated payments. None of them really happened."
         ),
     }
 
@@ -285,20 +263,52 @@ def _exception_summary(close_record: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 ASK_RULE_SENTENCES = {
-    "missing": "No settlement exists {days} days after the expected settlement date, so missing fired.",
-    "currency_mismatch": "The settlement was recorded in a different currency from the purchase, so currency_mismatch fired.",
-    "amount_mismatch": "Gross does not equal the settled amount plus the recorded fee, so amount_mismatch fired.",
+    "missing": "It was due on {expected_date}, and {days} days later nothing had arrived.",
+    "currency_mismatch": "The settlement came back in a different currency.",
+    "amount_mismatch": "The settled amount plus the fee doesn't add up to what was paid.",
     "fee_mismatch": (
-        "The settlement arrived on {settled}, but the recorded fee was {recorded} against "
-        "{expected} under the {bps} bps term, a {delta} difference, so fee_mismatch fired."
+        "It settled on {settled} with a fee of {recorded}. The contract rate was {rate}, so the "
+        "fee should have been {expected}. That's {delta} off."
     ),
-    "late": "The settlement arrived on {settled}, {days} days after the SLA date of {expected_date}, so late fired.",
-    "disputed": "The settlement carries a disputed status, so disputed fired.",
+    "late": "It settled on {settled}, {days} days after it was due.",
+    "disputed": "The customer is disputing it.",
 }
 
 
-def _display_money(currency: str, minor_units: Any) -> str:
-    return f"{currency} {abs(_integer(minor_units)) / 100:,.2f}"
+def _close_payments(engine: AnalyticsEngine, scenario: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every payment on the walkthrough's close, for the counter cloth."""
+    rows = engine.connection.execute(
+        "SELECT payment_id, merchant_category, primary_reason, is_match, gross_minor_units "
+        "FROM mart_payment_trace WHERE close_date = ? AND currency = ? ORDER BY payment_id",
+        [dt.date.fromisoformat(scenario["closeDate"]), scenario["defaultCurrency"]],
+    ).fetchall()
+    return [
+        {
+            "id": str(payment_id), "category": category, "reason": reason,
+            "matched": bool(matched), "grossMinorUnits": _integer(gross),
+        }
+        for payment_id, category, reason, matched, gross in rows
+    ]
+
+
+def _tally_examples(engine: AnalyticsEngine, scenario: dict[str, Any], trace_id: int) -> list[dict[str, Any]]:
+    """One real payment per outcome from the same close: single-flag, under 1,000,
+    largest first so the notches read clearly. The fee example is the traced payment."""
+    rows = engine.connection.execute(
+        "SELECT * FROM mart_payment_trace WHERE close_date = ? AND currency = ? "
+        "AND gross_minor_units < 100000 AND POSITION(',' IN exception_reasons) = 0 "
+        "ORDER BY gross_minor_units DESC, payment_id",
+        [dt.date.fromisoformat(scenario["closeDate"]), scenario["defaultCurrency"]],
+    ).df().to_dict("records")
+    examples = []
+    for outcome in ("matched", "fee_mismatch", "missing", "amount_mismatch", "currency_mismatch", "late", "disputed"):
+        pool = [row for row in rows if row["primary_reason"] == outcome]
+        if outcome == "fee_mismatch":
+            pool = [row for row in pool if _integer(row["payment_id"]) == trace_id] or pool
+        if not pool:
+            raise RuntimeError(f"No single-flag {outcome} payment on {scenario['closeDate']}")
+        examples.append(tally_record(pool[0]))
+    return examples
 
 
 def _ask_payload(record: dict[str, Any], scenario_id: str) -> dict[str, Any]:
@@ -311,17 +321,16 @@ def _ask_payload(record: dict[str, Any], scenario_id: str) -> dict[str, Any]:
     payment_id = _integer(record["payment_id"])
     reasons = [r for r in str(record.get("exception_reasons") or "").split(",") if r]
     primary = str(record["primary_reason"])
-    detail = ASK_RULE_SENTENCES.get(primary, "{primary} fired.").format(
-        primary=primary,
+    detail = ASK_RULE_SENTENCES[primary].format(
         days=_integer(record["days_overdue"]),
-        settled=_date(record["actual_settlement_date"]),
-        expected_date=_date(record["expected_settlement_date"]),
+        settled=None if _missing(record["actual_settlement_date"]) else _long_date(record["actual_settlement_date"]),
+        expected_date=_long_date(record["expected_settlement_date"]),
         recorded=_display_money(currency, record["recorded_fee_minor_units"]),
         expected=_display_money(currency, record["expected_fee_minor_units"]),
-        bps=_integer(record["fee_rate_bps"]),
+        rate=f"{_integer(record['fee_rate_bps']) / 100:.2f}%",
         delta=_display_money(currency, record["fee_delta_minor_units"]),
     )
-    others = "No other rule applies." if len(reasons) == 1 else f"It also carries {', '.join(r for r in reasons if r != primary)}."
+    others = "No other rule broke." if len(reasons) == 1 else f"It also broke {', '.join(r for r in reasons if r != primary)}."
     return {
         "question": f"Why was payment {payment_id} flagged?",
         "call": {"tool": "trace_payment", "arguments": {"payment_id": payment_id}},
@@ -336,13 +345,13 @@ def _ask_payload(record: dict[str, Any], scenario_id: str) -> dict[str, Any]:
         },
         "answer": (
             f"Payment {payment_id} is a {_display_money(currency, record['gross_minor_units'])} "
-            f"{record['merchant_category']} purchase from the {_date(record['close_date'])} close. "
+            f"{record['merchant_category']} purchase from {_long_date(record['close_date'])}. "
             f"{detail} {others}"
         ),
         "tools": [
-            {"name": "list_queries", "purpose": "Lists the registered queries and the parameters each accepts."},
-            {"name": "run_query", "purpose": "Runs one registered query with validated parameters, at most 200 rows."},
-            {"name": "trace_payment", "purpose": "Explains one payment: terms, settlement, and every rule with whether it fired."},
+            {"name": "list_queries", "purpose": "Lists the queries and what each one accepts."},
+            {"name": "run_query", "purpose": "Runs one of them and returns up to 200 rows."},
+            {"name": "trace_payment", "purpose": "Explains one payment: its contract, its settlement and each rule."},
         ],
     }
 
@@ -389,29 +398,21 @@ def _trace_payload(record: dict[str, Any], scenario_id: str) -> dict[str, Any]:
     primary = str(record["primary_reason"])
     if primary == "fee_mismatch":
         why = (
-            f"The recorded fee was {money(record['recorded_fee_minor_units'])}. The "
-            f"contract in force that day sets {_integer(record['fee_rate_bps'])} bps, "
-            f"an expected fee of {money(record['expected_fee_minor_units'])}. Amount "
-            "and currency still match."
+            f"The recorded fee is {money(record['recorded_fee_minor_units'])}. The contract "
+            f"that day was {_integer(record['fee_rate_bps']) / 100:.2f}%, which makes it "
+            f"{money(record['expected_fee_minor_units'])}. The amount and currency are right."
         )
     elif primary == "late":
-        why = (
-            f"The settlement arrived {days_overdue} calendar days after its "
-            "deadline. Amount, currency and fee still match."
-        )
+        why = f"It settled {days_overdue} days after it was due. The amount, currency and fee are right."
     elif primary == "missing":
         why = (
-            "No settlement has arrived. It was due on "
-            f"{_date(record['expected_settlement_date'])}, {days_overdue} days "
-            "before the as-of date."
+            f"Nothing has arrived. It was due on {_long_date(record['expected_settlement_date'])}, "
+            f"{days_overdue} days before the date this was read."
         )
     else:
-        why = f"The {primary.replace('_', ' ')} rule fired for this payment."
+        why = f"It broke the {primary.replace('_', ' ')} rule."
     others = [flag.replace("_", " ") for flag in flags if flag != primary]
-    why += (
-        f" Other flags: {', '.join(others)}." if others
-        else f" {primary.replace('_', ' ').capitalize()} is the only flag."
-    )
+    why += f" It also broke: {', '.join(others)}." if others else " No other rule broke."
     return {
         "paymentId": str(_integer(record["payment_id"])),
         "scenarioId": scenario_id,
@@ -540,6 +541,15 @@ def build_payload(*, build_sha: str = "development") -> dict[str, Any]:
         incident_eligible = _integer(investigation_incident["eligible_count"])
         exception_count = _integer(close_record[narrative["count_field"]])
 
+        story = {
+            "count": exception_count,
+            "eligible": incident_eligible,
+            "currency": selected["defaultCurrency"],
+            "date": _long_date(selected["closeDate"]),
+            "categories": len(hit_segments),
+        }
+        history = engine.query("close_history", {"scenario": SELECTED_SCENARIO_ID})
+
         metric_definitions = []
         for row in metrics.to_dict("records"):
             query_id = {
@@ -551,10 +561,10 @@ def build_payload(*, build_sha: str = "development") -> dict[str, Any]:
             metric = {
                 "id": row["metric_id"],
                 "label": row["name"],
-                "definition": row["definition"],
-                "population": row["population"],
-                "grain": row["grain"],
-                "currencyBoundary": row["currency_boundary"],
+                "definition": METRICS[row["metric_id"]]["definition"],
+                "population": METRICS[row["metric_id"]]["population"],
+                "grain": METRICS[row["metric_id"]]["grain"],
+                "currencyBoundary": METRICS[row["metric_id"]]["currency"],
                 "model": row["sql_model"],
                 "queryId": query_id,
             }
@@ -588,41 +598,35 @@ def build_payload(*, build_sha: str = "development") -> dict[str, Any]:
                 {"id": "ask", "label": "Use it"},
             ],
             "question": {
-                "stakeholder": (
-                    f"Why do so many {selected['defaultCurrency']} purchases from the "
-                    f"{selected['closeDate']} close still carry a "
-                    f"{narrative['reason_noun']} exception?"
-                ),
+                "stakeholder": narrative["question"].format(**story),
                 "conciseAnswer": (
-                    f"By {investigation_as_of}, {incident_matched} of "
-                    f"{incident_eligible} {selected['defaultCurrency']} purchases "
-                    f"from the {selected['closeDate']} close had settled for the "
-                    "right gross amount. "
-                    + narrative["outcome"].format(count=exception_count)
+                    f"By {_long_date(investigation_as_of)}, {incident_matched} of "
+                    f"{incident_eligible} had settled for the right amount, so the day looked "
+                    "fine. " + narrative["outcome"].format(**story)
                 ),
                 "operationalDecision": (
-                    "Fix the cause once, for every merchant it reached. Anything "
-                    "left over goes through the exception queue in its usual order."
+                    "Fix the cause once and it's fixed for every merchant it reached. "
+                    "Whatever is left goes through the exception queue as usual."
                 ),
             },
             "metricDefinitions": metric_definitions,
             "sourceModel": {
                 "entities": [
-                    {"name": "customers", "grain": "One customer", "key": "customer_id", "role": "Ownership context"},
-                    {"name": "accounts", "grain": "One account", "key": "account_id", "role": "Currency boundary"},
-                    {"name": "transactions", "grain": "One payment event", "key": "transaction_id", "role": "Event spine"},
-                    {"name": "merchants", "grain": "One merchant", "key": "merchant_id", "role": "Operating segment"},
-                    {"name": "merchant_terms", "grain": "One merchant and validity interval", "key": "merchant_id + valid_from", "role": "Expected fee and SLA"},
-                    {"name": "settlements", "grain": "One settlement record", "key": "settlement_id", "role": "Recorded money evidence"},
-                    {"name": "fraud_flags", "grain": "One review record", "key": "flag_id", "role": "Review context"},
+                    {"name": "customers", "grain": "One row per customer", "key": "customer_id", "role": "Who owns the account"},
+                    {"name": "accounts", "grain": "One row per account", "key": "account_id", "role": "Sets the currency"},
+                    {"name": "transactions", "grain": "One row per payment", "key": "transaction_id", "role": "Every payment made"},
+                    {"name": "merchants", "grain": "One row per merchant", "key": "merchant_id", "role": "Who was paid"},
+                    {"name": "merchant_terms", "grain": "One row per merchant and contract", "key": "merchant_id + valid_from", "role": "The agreed fee and deadline"},
+                    {"name": "settlements", "grain": "One row per settlement", "key": "settlement_id", "role": "The money that arrived"},
+                    {"name": "fraud_flags", "grain": "One row per review", "key": "flag_id", "role": "Payments someone checked"},
                 ],
                 "relationships": [
                     {"from": "customers", "to": "accounts", "cardinality": "one to many", "note": "An account belongs to one customer."},
-                    {"from": "accounts", "to": "transactions", "cardinality": "one to many", "note": "Every transaction retains its account currency."},
-                    {"from": "transactions", "to": "merchants", "cardinality": "many to zero or one", "note": "Merchant is required for the flagship purchase population."},
-                    {"from": "merchants", "to": "merchant_terms", "cardinality": "one to many over time", "note": "Validity dates select exactly one effective term."},
-                    {"from": "transactions", "to": "settlements", "cardinality": "one to zero or one", "note": "A left join keeps missing evidence visible."},
-                    {"from": "transactions", "to": "fraud_flags", "cardinality": "one to zero or one", "note": "Review context can coexist with settlement flags."},
+                    {"from": "accounts", "to": "transactions", "cardinality": "one to many", "note": "A payment keeps the currency of its account."},
+                    {"from": "transactions", "to": "merchants", "cardinality": "many to zero or one", "note": "Every purchase has a merchant."},
+                    {"from": "merchants", "to": "merchant_terms", "cardinality": "one to many over time", "note": "The date picks out the one contract in force."},
+                    {"from": "transactions", "to": "settlements", "cardinality": "one to zero or one", "note": "A left join, so a payment with no settlement still shows up."},
+                    {"from": "transactions", "to": "fraud_flags", "cardinality": "one to zero or one", "note": "A payment can be under review and break a rule as well."},
                 ],
             },
             "scenarios": [_scenario_copy(item) for item in manifest["scenarios"]],
@@ -680,15 +684,26 @@ def build_payload(*, build_sha: str = "development") -> dict[str, Any]:
             "exceptionSummary": _exception_summary(close_record),
             "primaryLabelPrecedence": list(PRIMARY_PRECEDENCE),
             "trace": _trace_payload(trace.iloc[0].to_dict(), SELECTED_SCENARIO_ID),
+            "tallies": _tally_examples(engine, selected, trace_id),
+            "closePayments": _close_payments(engine, selected),
+            "dayHistory": {
+                "incidentEnd": selected["incident"]["end"],
+                "days": [
+                    {
+                        "date": _date(row["close_date"]),
+                        "eligibleCount": _integer(row["eligible_count"]),
+                        "exceptionCount": _integer(row["exception_count"]),
+                        "exceptionRateBps": _basis_points(row["exception_rate"]),
+                        "limitBps": _basis_points(row["control_limit_upper"]),
+                        "overLimit": bool(row["breached"]),
+                    }
+                    for row in history.to_dict("records")
+                ],
+            },
             "ask": _ask_payload(trace.iloc[0].to_dict(), SELECTED_SCENARIO_ID),
             "evaluation": _evaluation_payload(),
             "recommendation": {
-                "finding": (
-                    f"{exception_count} {selected['defaultCurrency']} payments on the "
-                    f"{selected['closeDate']} close carry {narrative['reason_noun']} "
-                    f"exceptions, across {len(hit_segments)} categories. Most "
-                    + narrative["finding_lede"] + "."
-                ),
+                "finding": narrative["finding"].format(**story),
                 "action": narrative["action"],
                 "owner": "Settlement operations",
                 "successMetricId": narrative["success_metric"],
@@ -702,15 +717,15 @@ def build_payload(*, build_sha: str = "development") -> dict[str, Any]:
                     ).replace(":currency", f"'{selected['defaultCurrency']}'")
                 ),
                 "plan": [
-                    "Filter completed merchant purchases at the expected-settlement grain.",
-                    "Resolve the one merchant term effective on each purchase date.",
-                    "Left join only settlement and review evidence visible at the as-of date.",
-                    "Classify independent flags, then apply deterministic queue precedence.",
+                    "Start from completed purchases, one row each.",
+                    "Find the contract in force on the day of each purchase.",
+                    "Join only the settlements and reviews that existed by the as-of date.",
+                    "Check each rule separately, then put the queue in order.",
                 ],
                 "qualityResults": [
                     {
                         "checkId": row["check_id"],
-                        "label": row["label"],
+                        "label": QUALITY_CHECKS[row["check_id"]],
                         "status": row["status"],
                         "checkedRows": _integer(row["checked_rows"]),
                         "detail": row["detail"],
@@ -719,19 +734,14 @@ def build_payload(*, build_sha: str = "development") -> dict[str, Any]:
                 ],
             },
             "models": [
-                {"name": "int_expected_settlements", "grain": "Eligible purchase", "purpose": "Select the population and effective merchant term."},
-                {"name": "int_settlement_reconciliation", "grain": "Eligible purchase", "purpose": "Compare expected and recorded evidence and retain every flag."},
-                {"name": "mart_daily_close", "grain": "Close date and currency", "purpose": "Serve close health without mixed-currency totals."},
-                {"name": "mart_exception_queue", "grain": "Payment", "purpose": "Prioritize exceptions while preserving multi-reason tags."},
-                {"name": "mart_merchant_health", "grain": "Merchant, date, and currency", "purpose": "Isolate merchant-level concentration."},
-                {"name": "mart_payment_trace", "grain": "Payment", "purpose": "Expose terms, money, settlement, flags, and lineage together."},
-                {"name": "mart_category_health", "grain": "Category, date, and currency", "purpose": "Support the authored root-cause step."},
+                {"name": name, "grain": grain, "purpose": purpose}
+                for name, grain, purpose in MODELS
             ],
             "limitations": [
-                "All records and scenarios are deterministic synthetic examples; they are not real incidents or business-impact estimates.",
-                "The snapshot demonstrates batch analysis, not streaming ingestion, predictive fraud, chargeback management, or regulatory compliance.",
-                "Money is compared only within its recorded currency. No foreign-exchange conversion or cross-currency total is produced.",
-                "PostgreSQL compatibility is checked separately by scripts/check_sql_parity.py; this payload does not claim a parity result.",
+                "I generated all of the data. None of the payments, people or incidents are real, so the amounts say nothing about a real business.",
+                "It works on finished daily files. It doesn't stream, predict fraud or handle chargebacks, and it isn't a compliance tool.",
+                "Money is only compared within its own currency. Nothing is converted, and no total mixes two.",
+                "These figures come from DuckDB. The PostgreSQL version is tested separately, by scripts/check_sql_parity.py.",
             ],
             "workbench": {
                 "views": [
@@ -746,10 +756,7 @@ def build_payload(*, build_sha: str = "development") -> dict[str, Any]:
                     "Trace one payment and read the SQL rule that flagged it.",
                     "Export the filtered evidence. The snapshot never changes.",
                 ],
-                "sleepDisclosure": (
-                    "The free Streamlit Community Cloud app may need to wake after "
-                    "inactivity; that pause is normal for the public demo tier."
-                ),
+                "sleepDisclosure": "It runs on Streamlit's free tier, so it may need a moment to wake after inactivity.",
             },
             "reproduction": {
                 "commands": [

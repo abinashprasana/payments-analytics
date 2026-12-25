@@ -47,48 +47,48 @@
     }
   ],
   "question": {
-    "stakeholder": "Why do so many EUR purchases from the 2024-11-12 close still carry a fee-mismatch exception?",
-    "conciseAnswer": "By 2024-11-15, 311 of 326 EUR purchases from the 2024-11-12 close had settled for the right gross amount. 45 of them still carry fee-mismatch exceptions, most because the recorded fee kept the old schedule after the merchant's new contract began.",
-    "operationalDecision": "Fix the cause once, for every merchant it reached. Anything left over goes through the exception queue in its usual order."
+    "stakeholder": "Why do so many EUR payments from 12 Nov 2024 have the wrong fee?",
+    "conciseAnswer": "By 15 Nov 2024, 311 of 326 had settled for the right amount, so the day looked fine. It wasn't. 45 of the 326 have the wrong fee, mostly because their merchants had moved to a new contract and were still charged the old rate.",
+    "operationalDecision": "Fix the cause once and it's fixed for every merchant it reached. Whatever is left goes through the exception queue as usual."
   },
   "metricDefinitions": [
     {
       "id": "exception_count",
       "label": "Exception count",
-      "definition": "Distinct eligible payments with at least one independent exception flag.",
-      "population": "Completed merchant purchases only.",
+      "definition": "How many payments break at least one rule.",
+      "population": "Completed purchases",
       "grain": "payment",
-      "currencyBoundary": "Payment currency retained",
+      "currencyBoundary": "Each payment keeps its own",
       "model": "mart_exception_queue",
       "queryId": "exception_queue"
     },
     {
       "id": "fee_delta",
       "label": "Fee delta",
-      "definition": "Recorded processing fee minus the effective merchant-term fee.",
-      "population": "Eligible purchases with settlement evidence.",
-      "grain": "payment, then date and currency",
-      "currencyBoundary": "Never aggregated across currencies",
+      "definition": "The recorded fee minus the contract fee. Above zero, too much was charged.",
+      "population": "Completed purchases that have settled",
+      "grain": "payment, then day and currency",
+      "currencyBoundary": "Never mixed",
       "model": "int_settlement_reconciliation",
       "queryId": "segment_isolation"
     },
     {
       "id": "overdue_value",
       "label": "Overdue value",
-      "definition": "Gross value missing past its effective SLA or actually settled after that SLA.",
-      "population": "Completed merchant purchases only.",
-      "grain": "close date and currency",
-      "currencyBoundary": "Never aggregated across currencies",
+      "definition": "Money that came in after its deadline, or still hasn't.",
+      "population": "Completed purchases",
+      "grain": "day and currency",
+      "currencyBoundary": "Never mixed",
       "model": "mart_daily_close",
       "queryId": "close_summary"
     },
     {
       "id": "settlement_coverage",
       "label": "Settlement coverage",
-      "definition": "Purchases with evidence, matching currency, and gross identity within 0.01 divided by eligible purchases.",
-      "population": "Completed merchant purchases only; refunds and transfers are excluded.",
-      "grain": "close date and currency",
-      "currencyBoundary": "Never aggregated across currencies",
+      "definition": "The share of purchases where the money arrived in the right currency and for the right amount, to within a cent.",
+      "population": "Completed purchases. Refunds and transfers don't count.",
+      "grain": "day and currency",
+      "currencyBoundary": "Never mixed",
       "model": "mart_daily_close",
       "queryId": "close_summary",
       "toleranceMinorUnits": 1
@@ -98,45 +98,45 @@
     "entities": [
       {
         "name": "customers",
-        "grain": "One customer",
+        "grain": "One row per customer",
         "key": "customer_id",
-        "role": "Ownership context"
+        "role": "Who owns the account"
       },
       {
         "name": "accounts",
-        "grain": "One account",
+        "grain": "One row per account",
         "key": "account_id",
-        "role": "Currency boundary"
+        "role": "Sets the currency"
       },
       {
         "name": "transactions",
-        "grain": "One payment event",
+        "grain": "One row per payment",
         "key": "transaction_id",
-        "role": "Event spine"
+        "role": "Every payment made"
       },
       {
         "name": "merchants",
-        "grain": "One merchant",
+        "grain": "One row per merchant",
         "key": "merchant_id",
-        "role": "Operating segment"
+        "role": "Who was paid"
       },
       {
         "name": "merchant_terms",
-        "grain": "One merchant and validity interval",
+        "grain": "One row per merchant and contract",
         "key": "merchant_id + valid_from",
-        "role": "Expected fee and SLA"
+        "role": "The agreed fee and deadline"
       },
       {
         "name": "settlements",
-        "grain": "One settlement record",
+        "grain": "One row per settlement",
         "key": "settlement_id",
-        "role": "Recorded money evidence"
+        "role": "The money that arrived"
       },
       {
         "name": "fraud_flags",
-        "grain": "One review record",
+        "grain": "One row per review",
         "key": "flag_id",
-        "role": "Review context"
+        "role": "Payments someone checked"
       }
     ],
     "relationships": [
@@ -150,31 +150,31 @@
         "from": "accounts",
         "to": "transactions",
         "cardinality": "one to many",
-        "note": "Every transaction retains its account currency."
+        "note": "A payment keeps the currency of its account."
       },
       {
         "from": "transactions",
         "to": "merchants",
         "cardinality": "many to zero or one",
-        "note": "Merchant is required for the flagship purchase population."
+        "note": "Every purchase has a merchant."
       },
       {
         "from": "merchants",
         "to": "merchant_terms",
         "cardinality": "one to many over time",
-        "note": "Validity dates select exactly one effective term."
+        "note": "The date picks out the one contract in force."
       },
       {
         "from": "transactions",
         "to": "settlements",
         "cardinality": "one to zero or one",
-        "note": "A left join keeps missing evidence visible."
+        "note": "A left join, so a payment with no settlement still shows up."
       },
       {
         "from": "transactions",
         "to": "fraud_flags",
         "cardinality": "one to zero or one",
-        "note": "Review context can coexist with settlement flags."
+        "note": "A payment can be under review and break a rule as well."
       }
     ]
   },
@@ -186,8 +186,8 @@
       "date": "2024-09-17",
       "currency": "EUR",
       "merchantCategory": "Food & Beverage",
-      "expectedSignal": "No incident. The close still carries the everyday mix of exceptions any day has.",
-      "disclosure": "Scripted incidents from data/scenarios.json, applied to generated traffic. None of them is a real incident."
+      "expectedSignal": "Nothing unusual happened. A few payments still went wrong, as they do on any day.",
+      "disclosure": "I scripted these incidents in data/scenarios.json and ran them over generated payments. None of them really happened."
     },
     {
       "id": "delayed_travel_gbp",
@@ -196,8 +196,8 @@
       "date": "2024-10-10",
       "currency": "GBP",
       "merchantCategory": "Travel",
-      "expectedSignal": "36 payments on this GBP close classify as late, most of them from the incident, spread across categories and led by Travel.",
-      "disclosure": "Scripted incidents from data/scenarios.json, applied to generated traffic. None of them is a real incident."
+      "expectedSignal": "36 GBP payments settled late, most of them because of the incident. Travel has the most.",
+      "disclosure": "I scripted these incidents in data/scenarios.json and ran them over generated payments. None of them really happened."
     },
     {
       "id": "stale_electronics_eur_fee",
@@ -206,8 +206,8 @@
       "date": "2024-11-12",
       "currency": "EUR",
       "merchantCategory": "Electronics",
-      "expectedSignal": "45 payments on this EUR close classify as fee mismatch, most of them from the incident, spread across categories and led by Electronics.",
-      "disclosure": "Scripted incidents from data/scenarios.json, applied to generated traffic. None of them is a real incident."
+      "expectedSignal": "45 EUR payments have the wrong fee, most of them because of the incident. Electronics has the most.",
+      "disclosure": "I scripted these incidents in data/scenarios.json and ran them over generated payments. None of them really happened."
     },
     {
       "id": "missing_retail_cad",
@@ -216,8 +216,8 @@
       "date": "2024-12-03",
       "currency": "CAD",
       "merchantCategory": "Retail",
-      "expectedSignal": "41 payments on this CAD close classify as missing, most of them from the incident, spread across categories and led by Retail.",
-      "disclosure": "Scripted incidents from data/scenarios.json, applied to generated traffic. None of them is a real incident."
+      "expectedSignal": "41 CAD payments never arrived, most of them because of the incident. Retail has the most.",
+      "disclosure": "I scripted these incidents in data/scenarios.json and ran them over generated payments. None of them really happened."
     }
   ],
   "selectedScenarioId": "stale_electronics_eur_fee",
@@ -509,9 +509,2673 @@
       "fee_mismatch"
     ],
     "primaryLabel": "fee_mismatch",
-    "whyFlagged": "The recorded fee was EUR 4.24. The contract in force that day sets 110 bps, an expected fee of EUR 3.11. Amount and currency still match. Fee mismatch is the only flag.",
+    "whyFlagged": "The recorded fee is EUR 4.24. The contract that day was 1.10%, which makes it EUR 3.11. The amount and currency are right. No other rule broke.",
     "queryId": "payment_trace",
     "model": "mart_payment_trace"
+  },
+  "tallies": [
+    {
+      "paymentId": "536830",
+      "outcome": "matched",
+      "flags": [],
+      "merchantCategory": "Electronics",
+      "dueDate": "2024-11-15",
+      "settledDate": "2024-11-13",
+      "stock": {
+        "currency": "EUR",
+        "grossMinorUnits": 84724,
+        "feeMinorUnits": 1356
+      },
+      "foil": {
+        "currency": "EUR",
+        "grossMinorUnits": 84724,
+        "feeMinorUnits": 1356
+      },
+      "sentence": "Right amount, right currency, right fee, on time. The halves close."
+    },
+    {
+      "paymentId": "536087",
+      "outcome": "fee_mismatch",
+      "flags": [
+        "fee_mismatch"
+      ],
+      "merchantCategory": "Retail",
+      "dueDate": "2024-11-15",
+      "settledDate": "2024-11-15",
+      "stock": {
+        "currency": "EUR",
+        "grossMinorUnits": 28259,
+        "feeMinorUnits": 311
+      },
+      "foil": {
+        "currency": "EUR",
+        "grossMinorUnits": 28259,
+        "feeMinorUnits": 424
+      },
+      "sentence": "The contract says the fee is EUR 3.11. The record says EUR 4.24."
+    },
+    {
+      "paymentId": "536059",
+      "outcome": "missing",
+      "flags": [
+        "missing"
+      ],
+      "merchantCategory": "Retail",
+      "dueDate": "2024-11-15",
+      "settledDate": null,
+      "stock": {
+        "currency": "EUR",
+        "grossMinorUnits": 4761,
+        "feeMinorUnits": 71
+      },
+      "foil": null,
+      "sentence": "Nothing ever arrived. It was due 15 Nov 2024, and 56 days later there was still no settlement."
+    },
+    {
+      "paymentId": "536250",
+      "outcome": "amount_mismatch",
+      "flags": [
+        "amount_mismatch"
+      ],
+      "merchantCategory": "Retail",
+      "dueDate": "2024-11-15",
+      "settledDate": "2024-11-13",
+      "stock": {
+        "currency": "EUR",
+        "grossMinorUnits": 5485,
+        "feeMinorUnits": 82
+      },
+      "foil": {
+        "currency": "EUR",
+        "grossMinorUnits": 5432,
+        "feeMinorUnits": 82
+      },
+      "sentence": "The customer paid EUR 54.85, but the settlement adds up to EUR 54.32."
+    },
+    {
+      "paymentId": "536666",
+      "outcome": "currency_mismatch",
+      "flags": [
+        "currency_mismatch"
+      ],
+      "merchantCategory": "Healthcare",
+      "dueDate": "2024-11-15",
+      "settledDate": "2024-11-14",
+      "stock": {
+        "currency": "EUR",
+        "grossMinorUnits": 6119,
+        "feeMinorUnits": 92
+      },
+      "foil": {
+        "currency": "GBP",
+        "grossMinorUnits": 6119,
+        "feeMinorUnits": 92
+      },
+      "sentence": "Paid in EUR, settled in GBP."
+    },
+    {
+      "paymentId": "536465",
+      "outcome": "late",
+      "flags": [
+        "late"
+      ],
+      "merchantCategory": "Retail",
+      "dueDate": "2024-11-16",
+      "settledDate": "2024-11-20",
+      "stock": {
+        "currency": "EUR",
+        "grossMinorUnits": 17003,
+        "feeMinorUnits": 374
+      },
+      "foil": {
+        "currency": "EUR",
+        "grossMinorUnits": 17003,
+        "feeMinorUnits": 374
+      },
+      "sentence": "The right money, 4 days late."
+    },
+    {
+      "paymentId": "536097",
+      "outcome": "disputed",
+      "flags": [
+        "disputed"
+      ],
+      "merchantCategory": "Travel",
+      "dueDate": "2024-11-15",
+      "settledDate": "2024-11-13",
+      "stock": {
+        "currency": "EUR",
+        "grossMinorUnits": 23442,
+        "feeMinorUnits": 445
+      },
+      "foil": {
+        "currency": "EUR",
+        "grossMinorUnits": 23442,
+        "feeMinorUnits": 445
+      },
+      "sentence": "Everything adds up, but the customer is disputing it."
+    }
+  ],
+  "closePayments": [
+    {
+      "id": "535889",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2888
+    },
+    {
+      "id": "535890",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 11288
+    },
+    {
+      "id": "535895",
+      "category": "Food & Beverage",
+      "reason": "currency_mismatch",
+      "matched": false,
+      "grossMinorUnits": 4403
+    },
+    {
+      "id": "535897",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 29438
+    },
+    {
+      "id": "535903",
+      "category": "Services",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 11400
+    },
+    {
+      "id": "535904",
+      "category": "Utilities",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 6115
+    },
+    {
+      "id": "535911",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2519
+    },
+    {
+      "id": "535912",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1127
+    },
+    {
+      "id": "535923",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 5001
+    },
+    {
+      "id": "535929",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 599
+    },
+    {
+      "id": "535932",
+      "category": "Electronics",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 7724
+    },
+    {
+      "id": "535934",
+      "category": "Travel",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 13736
+    },
+    {
+      "id": "535938",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3263
+    },
+    {
+      "id": "535940",
+      "category": "Travel",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 4162
+    },
+    {
+      "id": "535945",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 404
+    },
+    {
+      "id": "535951",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3700
+    },
+    {
+      "id": "535952",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3619
+    },
+    {
+      "id": "535955",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 4799
+    },
+    {
+      "id": "535957",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1551
+    },
+    {
+      "id": "535961",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 12989
+    },
+    {
+      "id": "535965",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2838
+    },
+    {
+      "id": "535966",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1073
+    },
+    {
+      "id": "535967",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2407
+    },
+    {
+      "id": "535976",
+      "category": "Electronics",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 12476
+    },
+    {
+      "id": "535993",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3893
+    },
+    {
+      "id": "536000",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 7434
+    },
+    {
+      "id": "536003",
+      "category": "Electronics",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 12026
+    },
+    {
+      "id": "536009",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 9644
+    },
+    {
+      "id": "536011",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3721
+    },
+    {
+      "id": "536014",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 30460
+    },
+    {
+      "id": "536016",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 4868
+    },
+    {
+      "id": "536022",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1274
+    },
+    {
+      "id": "536035",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 16700
+    },
+    {
+      "id": "536041",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3499
+    },
+    {
+      "id": "536044",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 910
+    },
+    {
+      "id": "536045",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 4179
+    },
+    {
+      "id": "536048",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 27928
+    },
+    {
+      "id": "536049",
+      "category": "Travel",
+      "reason": "late",
+      "matched": true,
+      "grossMinorUnits": 4308
+    },
+    {
+      "id": "536050",
+      "category": "Electronics",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 7957
+    },
+    {
+      "id": "536052",
+      "category": "Travel",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2015
+    },
+    {
+      "id": "536059",
+      "category": "Retail",
+      "reason": "missing",
+      "matched": false,
+      "grossMinorUnits": 4761
+    },
+    {
+      "id": "536064",
+      "category": "Travel",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3965
+    },
+    {
+      "id": "536065",
+      "category": "Utilities",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 6573
+    },
+    {
+      "id": "536066",
+      "category": "Electronics",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 9645
+    },
+    {
+      "id": "536071",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 13300
+    },
+    {
+      "id": "536073",
+      "category": "Healthcare",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 14665
+    },
+    {
+      "id": "536078",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3675
+    },
+    {
+      "id": "536080",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1641
+    },
+    {
+      "id": "536083",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1168
+    },
+    {
+      "id": "536084",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 521
+    },
+    {
+      "id": "536085",
+      "category": "Electronics",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 12050
+    },
+    {
+      "id": "536087",
+      "category": "Retail",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 28259
+    },
+    {
+      "id": "536090",
+      "category": "Services",
+      "reason": "amount_mismatch",
+      "matched": false,
+      "grossMinorUnits": 3920
+    },
+    {
+      "id": "536095",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2358
+    },
+    {
+      "id": "536097",
+      "category": "Travel",
+      "reason": "disputed",
+      "matched": true,
+      "grossMinorUnits": 23442
+    },
+    {
+      "id": "536100",
+      "category": "Retail",
+      "reason": "late",
+      "matched": true,
+      "grossMinorUnits": 836
+    },
+    {
+      "id": "536103",
+      "category": "Travel",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 124357
+    },
+    {
+      "id": "536108",
+      "category": "Retail",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 7350
+    },
+    {
+      "id": "536112",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 20184
+    },
+    {
+      "id": "536120",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1665
+    },
+    {
+      "id": "536122",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 599
+    },
+    {
+      "id": "536126",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3205
+    },
+    {
+      "id": "536127",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 14200
+    },
+    {
+      "id": "536129",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 4801
+    },
+    {
+      "id": "536130",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 14984
+    },
+    {
+      "id": "536131",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1394
+    },
+    {
+      "id": "536141",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1605
+    },
+    {
+      "id": "536142",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 868
+    },
+    {
+      "id": "536148",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 8482
+    },
+    {
+      "id": "536149",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 890
+    },
+    {
+      "id": "536153",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1511
+    },
+    {
+      "id": "536155",
+      "category": "Electronics",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 10090
+    },
+    {
+      "id": "536159",
+      "category": "Travel",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3699
+    },
+    {
+      "id": "536164",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 6541
+    },
+    {
+      "id": "536170",
+      "category": "Travel",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 22990
+    },
+    {
+      "id": "536182",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 4465
+    },
+    {
+      "id": "536184",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 319
+    },
+    {
+      "id": "536189",
+      "category": "Travel",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 10000
+    },
+    {
+      "id": "536191",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 727
+    },
+    {
+      "id": "536192",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 5521
+    },
+    {
+      "id": "536194",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 6183
+    },
+    {
+      "id": "536195",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 17920
+    },
+    {
+      "id": "536196",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 7390
+    },
+    {
+      "id": "536199",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2185
+    },
+    {
+      "id": "536207",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3454
+    },
+    {
+      "id": "536213",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1799
+    },
+    {
+      "id": "536216",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1253
+    },
+    {
+      "id": "536220",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 811
+    },
+    {
+      "id": "536223",
+      "category": "Utilities",
+      "reason": "late",
+      "matched": true,
+      "grossMinorUnits": 12108
+    },
+    {
+      "id": "536224",
+      "category": "Electronics",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 3018
+    },
+    {
+      "id": "536225",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2559
+    },
+    {
+      "id": "536226",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2827
+    },
+    {
+      "id": "536228",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3741
+    },
+    {
+      "id": "536231",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 9975
+    },
+    {
+      "id": "536232",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 5257
+    },
+    {
+      "id": "536233",
+      "category": "Utilities",
+      "reason": "late",
+      "matched": true,
+      "grossMinorUnits": 9900
+    },
+    {
+      "id": "536236",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1725
+    },
+    {
+      "id": "536237",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1423
+    },
+    {
+      "id": "536239",
+      "category": "Utilities",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 8699
+    },
+    {
+      "id": "536240",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 5873
+    },
+    {
+      "id": "536247",
+      "category": "Retail",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 4828
+    },
+    {
+      "id": "536250",
+      "category": "Retail",
+      "reason": "amount_mismatch",
+      "matched": false,
+      "grossMinorUnits": 5485
+    },
+    {
+      "id": "536252",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 8944
+    },
+    {
+      "id": "536256",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 521
+    },
+    {
+      "id": "536258",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 6300
+    },
+    {
+      "id": "536259",
+      "category": "Travel",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 20685
+    },
+    {
+      "id": "536261",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2772
+    },
+    {
+      "id": "536264",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 18799
+    },
+    {
+      "id": "536265",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 507
+    },
+    {
+      "id": "536267",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1643
+    },
+    {
+      "id": "536271",
+      "category": "Utilities",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 4837
+    },
+    {
+      "id": "536272",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 5881
+    },
+    {
+      "id": "536276",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3153
+    },
+    {
+      "id": "536277",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 499
+    },
+    {
+      "id": "536278",
+      "category": "Retail",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 766
+    },
+    {
+      "id": "536279",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 434
+    },
+    {
+      "id": "536282",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 4797
+    },
+    {
+      "id": "536287",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 844
+    },
+    {
+      "id": "536295",
+      "category": "Electronics",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 1587
+    },
+    {
+      "id": "536304",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3877
+    },
+    {
+      "id": "536309",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3176
+    },
+    {
+      "id": "536315",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1935
+    },
+    {
+      "id": "536316",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 6357
+    },
+    {
+      "id": "536319",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3021
+    },
+    {
+      "id": "536322",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 5205
+    },
+    {
+      "id": "536324",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3185
+    },
+    {
+      "id": "536331",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1637
+    },
+    {
+      "id": "536339",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 5029
+    },
+    {
+      "id": "536344",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1834
+    },
+    {
+      "id": "536346",
+      "category": "Electronics",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 3432
+    },
+    {
+      "id": "536348",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1701
+    },
+    {
+      "id": "536349",
+      "category": "Travel",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 4661
+    },
+    {
+      "id": "536350",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 878
+    },
+    {
+      "id": "536352",
+      "category": "Travel",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3943
+    },
+    {
+      "id": "536363",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 14420
+    },
+    {
+      "id": "536365",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 4281
+    },
+    {
+      "id": "536368",
+      "category": "Retail",
+      "reason": "late",
+      "matched": true,
+      "grossMinorUnits": 6803
+    },
+    {
+      "id": "536373",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 718
+    },
+    {
+      "id": "536383",
+      "category": "Travel",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 23621
+    },
+    {
+      "id": "536387",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 7394
+    },
+    {
+      "id": "536391",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3694
+    },
+    {
+      "id": "536392",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1202
+    },
+    {
+      "id": "536395",
+      "category": "Electronics",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 8750
+    },
+    {
+      "id": "536397",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 915
+    },
+    {
+      "id": "536398",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 7286
+    },
+    {
+      "id": "536407",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 7517
+    },
+    {
+      "id": "536408",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3666
+    },
+    {
+      "id": "536409",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 6827
+    },
+    {
+      "id": "536411",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 850
+    },
+    {
+      "id": "536415",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 802
+    },
+    {
+      "id": "536416",
+      "category": "Electronics",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 10492
+    },
+    {
+      "id": "536420",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 5338
+    },
+    {
+      "id": "536423",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 13530
+    },
+    {
+      "id": "536425",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 799
+    },
+    {
+      "id": "536429",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 652
+    },
+    {
+      "id": "536436",
+      "category": "Travel",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2413
+    },
+    {
+      "id": "536439",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 13837
+    },
+    {
+      "id": "536441",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3064
+    },
+    {
+      "id": "536443",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 4600
+    },
+    {
+      "id": "536447",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 318
+    },
+    {
+      "id": "536451",
+      "category": "Electronics",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 10199
+    },
+    {
+      "id": "536456",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 953
+    },
+    {
+      "id": "536459",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 18226
+    },
+    {
+      "id": "536460",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2588
+    },
+    {
+      "id": "536461",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1271
+    },
+    {
+      "id": "536463",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2052
+    },
+    {
+      "id": "536465",
+      "category": "Retail",
+      "reason": "late",
+      "matched": true,
+      "grossMinorUnits": 17003
+    },
+    {
+      "id": "536468",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1174
+    },
+    {
+      "id": "536473",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1760
+    },
+    {
+      "id": "536480",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 522
+    },
+    {
+      "id": "536482",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 7679
+    },
+    {
+      "id": "536490",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 816
+    },
+    {
+      "id": "536491",
+      "category": "Travel",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 842
+    },
+    {
+      "id": "536497",
+      "category": "Travel",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 24341
+    },
+    {
+      "id": "536502",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1264
+    },
+    {
+      "id": "536503",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2000
+    },
+    {
+      "id": "536506",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 7823
+    },
+    {
+      "id": "536509",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1609
+    },
+    {
+      "id": "536510",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 5554
+    },
+    {
+      "id": "536519",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1509
+    },
+    {
+      "id": "536520",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 7899
+    },
+    {
+      "id": "536527",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 400
+    },
+    {
+      "id": "536528",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 6786
+    },
+    {
+      "id": "536530",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1196
+    },
+    {
+      "id": "536534",
+      "category": "Electronics",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 14832
+    },
+    {
+      "id": "536536",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 5840
+    },
+    {
+      "id": "536540",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1485
+    },
+    {
+      "id": "536541",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2619
+    },
+    {
+      "id": "536543",
+      "category": "Electronics",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 4737
+    },
+    {
+      "id": "536544",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 9356
+    },
+    {
+      "id": "536547",
+      "category": "Retail",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 10268
+    },
+    {
+      "id": "536549",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 7233
+    },
+    {
+      "id": "536550",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 746
+    },
+    {
+      "id": "536552",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 921
+    },
+    {
+      "id": "536557",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3829
+    },
+    {
+      "id": "536560",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3365
+    },
+    {
+      "id": "536565",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2193
+    },
+    {
+      "id": "536571",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2452
+    },
+    {
+      "id": "536579",
+      "category": "Healthcare",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 17938
+    },
+    {
+      "id": "536584",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 12916
+    },
+    {
+      "id": "536585",
+      "category": "Electronics",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 24726
+    },
+    {
+      "id": "536592",
+      "category": "Travel",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2302
+    },
+    {
+      "id": "536598",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1699
+    },
+    {
+      "id": "536600",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 13976
+    },
+    {
+      "id": "536601",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2885
+    },
+    {
+      "id": "536603",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3300
+    },
+    {
+      "id": "536606",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2415
+    },
+    {
+      "id": "536612",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 26525
+    },
+    {
+      "id": "536613",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 14934
+    },
+    {
+      "id": "536617",
+      "category": "Electronics",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 1493
+    },
+    {
+      "id": "536619",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1970
+    },
+    {
+      "id": "536622",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 10608
+    },
+    {
+      "id": "536624",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 27790
+    },
+    {
+      "id": "536629",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3743
+    },
+    {
+      "id": "536632",
+      "category": "Retail",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 3333
+    },
+    {
+      "id": "536633",
+      "category": "Retail",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 4484
+    },
+    {
+      "id": "536637",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1413
+    },
+    {
+      "id": "536640",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3100
+    },
+    {
+      "id": "536641",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 12799
+    },
+    {
+      "id": "536648",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2920
+    },
+    {
+      "id": "536654",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 5299
+    },
+    {
+      "id": "536656",
+      "category": "Services",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 14121
+    },
+    {
+      "id": "536658",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3274
+    },
+    {
+      "id": "536660",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 16673
+    },
+    {
+      "id": "536662",
+      "category": "Travel",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 11626
+    },
+    {
+      "id": "536663",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 6399
+    },
+    {
+      "id": "536665",
+      "category": "Travel",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 9684
+    },
+    {
+      "id": "536666",
+      "category": "Healthcare",
+      "reason": "currency_mismatch",
+      "matched": false,
+      "grossMinorUnits": 6119
+    },
+    {
+      "id": "536682",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 7900
+    },
+    {
+      "id": "536684",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2127
+    },
+    {
+      "id": "536685",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 200
+    },
+    {
+      "id": "536693",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1828
+    },
+    {
+      "id": "536697",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1200
+    },
+    {
+      "id": "536698",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3277
+    },
+    {
+      "id": "536700",
+      "category": "Electronics",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 23870
+    },
+    {
+      "id": "536701",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 791
+    },
+    {
+      "id": "536704",
+      "category": "Electronics",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 6584
+    },
+    {
+      "id": "536706",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 5646
+    },
+    {
+      "id": "536711",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1047
+    },
+    {
+      "id": "536713",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 673
+    },
+    {
+      "id": "536717",
+      "category": "Electronics",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 15496
+    },
+    {
+      "id": "536719",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 9384
+    },
+    {
+      "id": "536726",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1133
+    },
+    {
+      "id": "536727",
+      "category": "Electronics",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3800
+    },
+    {
+      "id": "536735",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1853
+    },
+    {
+      "id": "536743",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 14736
+    },
+    {
+      "id": "536745",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3093
+    },
+    {
+      "id": "536746",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2768
+    },
+    {
+      "id": "536747",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 15302
+    },
+    {
+      "id": "536749",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1744
+    },
+    {
+      "id": "536750",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1193
+    },
+    {
+      "id": "536752",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3152
+    },
+    {
+      "id": "536753",
+      "category": "Travel",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 1113
+    },
+    {
+      "id": "536759",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 6563
+    },
+    {
+      "id": "536761",
+      "category": "Utilities",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 13143
+    },
+    {
+      "id": "536772",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 6290
+    },
+    {
+      "id": "536776",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1779
+    },
+    {
+      "id": "536779",
+      "category": "Utilities",
+      "reason": "amount_mismatch",
+      "matched": false,
+      "grossMinorUnits": 3655
+    },
+    {
+      "id": "536782",
+      "category": "Entertainment",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 1172
+    },
+    {
+      "id": "536783",
+      "category": "Electronics",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 14611
+    },
+    {
+      "id": "536786",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2288
+    },
+    {
+      "id": "536788",
+      "category": "Electronics",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 6511
+    },
+    {
+      "id": "536790",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 62537
+    },
+    {
+      "id": "536792",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 16277
+    },
+    {
+      "id": "536794",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1000
+    },
+    {
+      "id": "536797",
+      "category": "Electronics",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 12518
+    },
+    {
+      "id": "536799",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 6149
+    },
+    {
+      "id": "536805",
+      "category": "Utilities",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 5708
+    },
+    {
+      "id": "536808",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 6687
+    },
+    {
+      "id": "536812",
+      "category": "Electronics",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 21880
+    },
+    {
+      "id": "536813",
+      "category": "Healthcare",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 4190
+    },
+    {
+      "id": "536816",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 965
+    },
+    {
+      "id": "536822",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3868
+    },
+    {
+      "id": "536825",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 5200
+    },
+    {
+      "id": "536830",
+      "category": "Electronics",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 84724
+    },
+    {
+      "id": "536836",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 855
+    },
+    {
+      "id": "536837",
+      "category": "Electronics",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 10606
+    },
+    {
+      "id": "536841",
+      "category": "Retail",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 18710
+    },
+    {
+      "id": "536854",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 22187
+    },
+    {
+      "id": "536856",
+      "category": "Retail",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 6402
+    },
+    {
+      "id": "536857",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 20400
+    },
+    {
+      "id": "536860",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 962
+    },
+    {
+      "id": "536862",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1400
+    },
+    {
+      "id": "536868",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 323
+    },
+    {
+      "id": "536872",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 76147
+    },
+    {
+      "id": "536878",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2560
+    },
+    {
+      "id": "536883",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 4603
+    },
+    {
+      "id": "536888",
+      "category": "Retail",
+      "reason": "disputed",
+      "matched": true,
+      "grossMinorUnits": 4649
+    },
+    {
+      "id": "536891",
+      "category": "Travel",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1261
+    },
+    {
+      "id": "536893",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1089
+    },
+    {
+      "id": "536895",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 5309
+    },
+    {
+      "id": "536903",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3108
+    },
+    {
+      "id": "536907",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1188
+    },
+    {
+      "id": "536917",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1577
+    },
+    {
+      "id": "536919",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2221
+    },
+    {
+      "id": "536922",
+      "category": "Retail",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 1602
+    },
+    {
+      "id": "536926",
+      "category": "Entertainment",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 917
+    },
+    {
+      "id": "536931",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2903
+    },
+    {
+      "id": "536934",
+      "category": "Entertainment",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 718
+    },
+    {
+      "id": "536936",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3961
+    },
+    {
+      "id": "536938",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 10844
+    },
+    {
+      "id": "536941",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3492
+    },
+    {
+      "id": "536942",
+      "category": "Entertainment",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 3312
+    },
+    {
+      "id": "536947",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 6869
+    },
+    {
+      "id": "536949",
+      "category": "Electronics",
+      "reason": "late",
+      "matched": true,
+      "grossMinorUnits": 14076
+    },
+    {
+      "id": "536951",
+      "category": "Electronics",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 5059
+    },
+    {
+      "id": "536953",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3835
+    },
+    {
+      "id": "536954",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1399
+    },
+    {
+      "id": "536958",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1919
+    },
+    {
+      "id": "536959",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 6870
+    },
+    {
+      "id": "536963",
+      "category": "Food & Beverage",
+      "reason": "late",
+      "matched": true,
+      "grossMinorUnits": 1808
+    },
+    {
+      "id": "536965",
+      "category": "Services",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 13179
+    },
+    {
+      "id": "536966",
+      "category": "Entertainment",
+      "reason": "missing",
+      "matched": false,
+      "grossMinorUnits": 3599
+    },
+    {
+      "id": "536974",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 903
+    },
+    {
+      "id": "536981",
+      "category": "Food & Beverage",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 7173
+    },
+    {
+      "id": "536985",
+      "category": "Electronics",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 8136
+    },
+    {
+      "id": "536989",
+      "category": "Retail",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 1378
+    },
+    {
+      "id": "536992",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 4099
+    },
+    {
+      "id": "536999",
+      "category": "Utilities",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 3114
+    },
+    {
+      "id": "537003",
+      "category": "Healthcare",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 2699
+    },
+    {
+      "id": "537004",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 5213
+    },
+    {
+      "id": "537009",
+      "category": "Services",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 7311
+    },
+    {
+      "id": "537012",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 1271
+    },
+    {
+      "id": "537013",
+      "category": "Retail",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 359
+    },
+    {
+      "id": "537019",
+      "category": "Travel",
+      "reason": "fee_mismatch",
+      "matched": true,
+      "grossMinorUnits": 6557
+    },
+    {
+      "id": "537024",
+      "category": "Entertainment",
+      "reason": "matched",
+      "matched": true,
+      "grossMinorUnits": 983
+    }
+  ],
+  "dayHistory": {
+    "incidentEnd": "2024-11-19",
+    "days": [
+      {
+        "date": "2024-10-29",
+        "eligibleCount": 287,
+        "exceptionCount": 55,
+        "exceptionRateBps": 1916,
+        "limitBps": 1639,
+        "overLimit": true
+      },
+      {
+        "date": "2024-10-30",
+        "eligibleCount": 286,
+        "exceptionCount": 52,
+        "exceptionRateBps": 1818,
+        "limitBps": 1652,
+        "overLimit": true
+      },
+      {
+        "date": "2024-10-31",
+        "eligibleCount": 311,
+        "exceptionCount": 65,
+        "exceptionRateBps": 2090,
+        "limitBps": 1639,
+        "overLimit": true
+      },
+      {
+        "date": "2024-11-01",
+        "eligibleCount": 361,
+        "exceptionCount": 76,
+        "exceptionRateBps": 2105,
+        "limitBps": 1615,
+        "overLimit": true
+      },
+      {
+        "date": "2024-11-02",
+        "eligibleCount": 341,
+        "exceptionCount": 64,
+        "exceptionRateBps": 1877,
+        "limitBps": 1646,
+        "overLimit": true
+      },
+      {
+        "date": "2024-11-03",
+        "eligibleCount": 290,
+        "exceptionCount": 70,
+        "exceptionRateBps": 2414,
+        "limitBps": 1704,
+        "overLimit": true
+      },
+      {
+        "date": "2024-11-04",
+        "eligibleCount": 318,
+        "exceptionCount": 57,
+        "exceptionRateBps": 1792,
+        "limitBps": 1695,
+        "overLimit": true
+      },
+      {
+        "date": "2024-11-05",
+        "eligibleCount": 319,
+        "exceptionCount": 63,
+        "exceptionRateBps": 1975,
+        "limitBps": 1704,
+        "overLimit": true
+      },
+      {
+        "date": "2024-11-06",
+        "eligibleCount": 326,
+        "exceptionCount": 64,
+        "exceptionRateBps": 1963,
+        "limitBps": 1711,
+        "overLimit": true
+      },
+      {
+        "date": "2024-11-07",
+        "eligibleCount": 363,
+        "exceptionCount": 74,
+        "exceptionRateBps": 2039,
+        "limitBps": 1695,
+        "overLimit": true
+      },
+      {
+        "date": "2024-11-08",
+        "eligibleCount": 350,
+        "exceptionCount": 72,
+        "exceptionRateBps": 2057,
+        "limitBps": 1719,
+        "overLimit": true
+      },
+      {
+        "date": "2024-11-09",
+        "eligibleCount": 346,
+        "exceptionCount": 66,
+        "exceptionRateBps": 1908,
+        "limitBps": 1737,
+        "overLimit": true
+      },
+      {
+        "date": "2024-11-10",
+        "eligibleCount": 257,
+        "exceptionCount": 41,
+        "exceptionRateBps": 1595,
+        "limitBps": 1834,
+        "overLimit": false
+      },
+      {
+        "date": "2024-11-11",
+        "eligibleCount": 297,
+        "exceptionCount": 56,
+        "exceptionRateBps": 1886,
+        "limitBps": 1799,
+        "overLimit": true
+      },
+      {
+        "date": "2024-11-12",
+        "eligibleCount": 326,
+        "exceptionCount": 62,
+        "exceptionRateBps": 1902,
+        "limitBps": 1784,
+        "overLimit": true
+      },
+      {
+        "date": "2024-11-13",
+        "eligibleCount": 334,
+        "exceptionCount": 64,
+        "exceptionRateBps": 1916,
+        "limitBps": 1789,
+        "overLimit": true
+      },
+      {
+        "date": "2024-11-14",
+        "eligibleCount": 342,
+        "exceptionCount": 62,
+        "exceptionRateBps": 1813,
+        "limitBps": 1795,
+        "overLimit": true
+      },
+      {
+        "date": "2024-11-15",
+        "eligibleCount": 382,
+        "exceptionCount": 71,
+        "exceptionRateBps": 1859,
+        "limitBps": 1776,
+        "overLimit": true
+      },
+      {
+        "date": "2024-11-16",
+        "eligibleCount": 373,
+        "exceptionCount": 63,
+        "exceptionRateBps": 1689,
+        "limitBps": 1795,
+        "overLimit": false
+      },
+      {
+        "date": "2024-11-17",
+        "eligibleCount": 302,
+        "exceptionCount": 62,
+        "exceptionRateBps": 2053,
+        "limitBps": 1863,
+        "overLimit": true
+      },
+      {
+        "date": "2024-11-18",
+        "eligibleCount": 334,
+        "exceptionCount": 59,
+        "exceptionRateBps": 1766,
+        "limitBps": 1847,
+        "overLimit": false
+      },
+      {
+        "date": "2024-11-19",
+        "eligibleCount": 338,
+        "exceptionCount": 60,
+        "exceptionRateBps": 1775,
+        "limitBps": 1854,
+        "overLimit": false
+      },
+      {
+        "date": "2024-11-20",
+        "eligibleCount": 326,
+        "exceptionCount": 27,
+        "exceptionRateBps": 828,
+        "limitBps": 1874,
+        "overLimit": false
+      },
+      {
+        "date": "2024-11-21",
+        "eligibleCount": 345,
+        "exceptionCount": 28,
+        "exceptionRateBps": 812,
+        "limitBps": 1858,
+        "overLimit": false
+      },
+      {
+        "date": "2024-11-22",
+        "eligibleCount": 378,
+        "exceptionCount": 32,
+        "exceptionRateBps": 847,
+        "limitBps": 1832,
+        "overLimit": false
+      },
+      {
+        "date": "2024-11-23",
+        "eligibleCount": 366,
+        "exceptionCount": 29,
+        "exceptionRateBps": 792,
+        "limitBps": 1840,
+        "overLimit": false
+      },
+      {
+        "date": "2024-11-24",
+        "eligibleCount": 269,
+        "exceptionCount": 23,
+        "exceptionRateBps": 855,
+        "limitBps": 1927,
+        "overLimit": false
+      },
+      {
+        "date": "2024-11-25",
+        "eligibleCount": 312,
+        "exceptionCount": 25,
+        "exceptionRateBps": 801,
+        "limitBps": 1885,
+        "overLimit": false
+      },
+      {
+        "date": "2024-11-26",
+        "eligibleCount": 291,
+        "exceptionCount": 24,
+        "exceptionRateBps": 825,
+        "limitBps": 1903,
+        "overLimit": false
+      }
+    ]
   },
   "ask": {
     "question": "Why was payment 536087 flagged?",
@@ -532,19 +3196,19 @@
       "settlement_status": "settled",
       "fee_delta_minor_units": 113
     },
-    "answer": "Payment 536087 is a EUR 282.59 Retail purchase from the 2024-11-12 close. The settlement arrived on 2024-11-15, but the recorded fee was EUR 4.24 against EUR 3.11 under the 110 bps term, a EUR 1.13 difference, so fee_mismatch fired. No other rule applies.",
+    "answer": "Payment 536087 is a EUR 282.59 Retail purchase from 12 Nov 2024. It settled on 15 Nov 2024 with a fee of EUR 4.24. The contract rate was 1.10%, so the fee should have been EUR 3.11. That's EUR 1.13 off. No other rule broke.",
     "tools": [
       {
         "name": "list_queries",
-        "purpose": "Lists the registered queries and the parameters each accepts."
+        "purpose": "Lists the queries and what each one accepts."
       },
       {
         "name": "run_query",
-        "purpose": "Runs one registered query with validated parameters, at most 200 rows."
+        "purpose": "Runs one of them and returns up to 200 rows."
       },
       {
         "name": "trace_payment",
-        "purpose": "Explains one payment: terms, settlement, and every rule with whether it fired."
+        "purpose": "Explains one payment: its contract, its settlement and each rule."
       }
     ]
   },
@@ -561,8 +3225,8 @@
     }
   },
   "recommendation": {
-    "finding": "45 EUR payments on the 2024-11-12 close carry fee-mismatch exceptions, across 7 categories. Most belong to merchants repriced on 1 Oct whose new rate never reached the processor's fee table, and the rest are everyday cross-border fee pass-throughs. Amounts and currency still agree.",
-    "action": "Update the processor's fee table, recompute the fee on every repriced merchant's payments since the repricing, and export the filtered evidence for operations.",
+    "finding": "45 EUR payments from 12 Nov 2024 have the wrong fee, across 7 categories. Most belong to merchants whose rate changed on 1 Oct, but the processor's fee table never got the new one. The rest are ordinary cross-border charges.",
+    "action": "Update the fee table, then recalculate the fee on everything those merchants have taken since the change. Export the list and send it to operations.",
     "owner": "Settlement operations",
     "successMetricId": "fee_delta"
   },
@@ -571,92 +3235,92 @@
     "explainQueryId": "exception_queue",
     "explainSql": "EXPLAIN ANALYZE\nSELECT\n  payment_id, primary_reason, exception_reasons, currency,\n  gross_minor_units, expected_settlement_date, actual_settlement_date\nFROM mart_exception_queue\nWHERE CAST(transaction_date AS DATE) = DATE '2024-11-12'\n  AND currency = 'EUR'\nORDER BY priority_rank, gross_minor_units DESC, payment_id;",
     "plan": [
-      "Filter completed merchant purchases at the expected-settlement grain.",
-      "Resolve the one merchant term effective on each purchase date.",
-      "Left join only settlement and review evidence visible at the as-of date.",
-      "Classify independent flags, then apply deterministic queue precedence."
+      "Start from completed purchases, one row each.",
+      "Find the contract in force on the day of each purchase.",
+      "Join only the settlements and reviews that existed by the as-of date.",
+      "Check each rule separately, then put the queue in order."
     ],
     "qualityResults": [
       {
         "checkId": "accepted_currencies",
-        "label": "Source currencies use the accepted ISO set",
+        "label": "Every currency code is a real one",
         "status": "pass",
         "checkedRows": 600000,
         "detail": "No failing rows."
       },
       {
         "checkId": "anomaly_features_complete",
-        "label": "Every reconciled payment has scoring features",
+        "label": "No payment is missing the fields used for scoring",
         "status": "pass",
         "checkedRows": 449907,
         "detail": "No failing rows."
       },
       {
         "checkId": "daily_close_unique",
-        "label": "Daily close is unique by date and currency",
+        "label": "Each day and currency appears once",
         "status": "pass",
         "checkedRows": 2924,
         "detail": "No failing rows."
       },
       {
         "checkId": "effective_term_join",
-        "label": "Every eligible purchase selects exactly one term",
+        "label": "Every purchase finds exactly one contract",
         "status": "pass",
         "checkedRows": 449907,
         "detail": "No failing rows."
       },
       {
         "checkId": "eligible_purchase_unique",
-        "label": "Eligible purchases are unique at payment grain",
+        "label": "No purchase is counted twice",
         "status": "pass",
         "checkedRows": 449907,
         "detail": "No failing rows."
       },
       {
         "checkId": "exception_mix_coverage",
-        "label": "Every currency, category and exception reason appears each month",
+        "label": "Every currency, category and kind of problem turns up each month",
         "status": "pass",
         "checkedRows": 4608,
         "detail": "No failing rows."
       },
       {
         "checkId": "fraud_reason_coverage",
-        "label": "Every review reason holds at least 5% of review flags",
+        "label": "Each review reason makes up at least 5% of reviews",
         "status": "pass",
         "checkedRows": 5,
         "detail": "No failing rows."
       },
       {
         "checkId": "matched_monetary_identity",
-        "label": "Matched payments satisfy currency and gross identity",
+        "label": "Payments marked as matched really do match",
         "status": "pass",
         "checkedRows": 436011,
         "detail": "No failing rows."
       },
       {
         "checkId": "merchant_nullability",
-        "label": "Only transfers are merchantless",
+        "label": "Only transfers have no merchant",
         "status": "pass",
         "checkedRows": 600000,
         "detail": "No failing rows."
       },
       {
         "checkId": "quality_screens_populated",
-        "label": "Every daily close has a control-limit screen",
+        "label": "Every day has a control limit",
         "status": "pass",
         "checkedRows": 2924,
         "detail": "No failing rows."
       },
       {
         "checkId": "reconciliation_unique",
-        "label": "Reconciliation remains unique at payment grain",
+        "label": "Each purchase is still there once after the join",
         "status": "pass",
         "checkedRows": 449907,
         "detail": "No failing rows."
       },
       {
         "checkId": "resolved_date_consistency",
-        "label": "Review resolution dates match resolution state",
+        "label": "A review has an end date only if it's closed",
         "status": "pass",
         "checkedRows": 18700,
         "detail": "No failing rows."
@@ -666,45 +3330,45 @@
   "models": [
     {
       "name": "int_expected_settlements",
-      "grain": "Eligible purchase",
-      "purpose": "Select the population and effective merchant term."
+      "grain": "purchase",
+      "purpose": "Works out what should arrive, and when."
     },
     {
       "name": "int_settlement_reconciliation",
-      "grain": "Eligible purchase",
-      "purpose": "Compare expected and recorded evidence and retain every flag."
+      "grain": "purchase",
+      "purpose": "Compares that with what did arrive and flags every difference."
     },
     {
       "name": "mart_daily_close",
-      "grain": "Close date and currency",
-      "purpose": "Serve close health without mixed-currency totals."
+      "grain": "day and currency",
+      "purpose": "Adds up each day, one currency at a time."
     },
     {
       "name": "mart_exception_queue",
-      "grain": "Payment",
-      "purpose": "Prioritize exceptions while preserving multi-reason tags."
+      "grain": "payment",
+      "purpose": "Lists the payments that broke a rule, in the order to look at them."
     },
     {
       "name": "mart_merchant_health",
-      "grain": "Merchant, date, and currency",
-      "purpose": "Isolate merchant-level concentration."
+      "grain": "merchant, day and currency",
+      "purpose": "Shows whether one merchant keeps going wrong."
     },
     {
       "name": "mart_payment_trace",
-      "grain": "Payment",
-      "purpose": "Expose terms, money, settlement, flags, and lineage together."
+      "grain": "payment",
+      "purpose": "Puts everything known about a payment on one row."
     },
     {
       "name": "mart_category_health",
-      "grain": "Category, date, and currency",
-      "purpose": "Support the authored root-cause step."
+      "grain": "category, day and currency",
+      "purpose": "Shows whether one kind of merchant is to blame."
     }
   ],
   "limitations": [
-    "All records and scenarios are deterministic synthetic examples; they are not real incidents or business-impact estimates.",
-    "The snapshot demonstrates batch analysis, not streaming ingestion, predictive fraud, chargeback management, or regulatory compliance.",
-    "Money is compared only within its recorded currency. No foreign-exchange conversion or cross-currency total is produced.",
-    "PostgreSQL compatibility is checked separately by scripts/check_sql_parity.py; this payload does not claim a parity result."
+    "I generated all of the data. None of the payments, people or incidents are real, so the amounts say nothing about a real business.",
+    "It works on finished daily files. It doesn't stream, predict fraud or handle chargebacks, and it isn't a compliance tool.",
+    "Money is only compared within its own currency. Nothing is converted, and no total mixes two.",
+    "These figures come from DuckDB. The PostgreSQL version is tested separately, by scripts/check_sql_parity.py."
   ],
   "workbench": {
     "views": [
@@ -735,7 +3399,7 @@
       "Trace one payment and read the SQL rule that flagged it.",
       "Export the filtered evidence. The snapshot never changes."
     ],
-    "sleepDisclosure": "The free Streamlit Community Cloud app may need to wake after inactivity; that pause is normal for the public demo tier."
+    "sleepDisclosure": "It runs on Streamlit's free tier, so it may need a moment to wake after inactivity."
   },
   "reproduction": {
     "commands": [
