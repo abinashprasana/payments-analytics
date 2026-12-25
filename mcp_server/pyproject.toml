@@ -6,7 +6,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "mcp>=2.2,<3",
     # Pinned to match the workbench runtime in ../requirements.txt.
-    "duckdb==1.4.1",
+    "duckdb==1.4.5",
     "pandas==3.0.3",
 ]
 

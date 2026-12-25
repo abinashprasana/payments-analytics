@@ -9,11 +9,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import duckdb
 import pandas as pd
 
 import data.generate_data as generator
 from scripts.analytics_engine import AnalyticsEngine, QUERY_REQUIRED
-from scripts.anomaly_scoring import FEATURE_COLUMNS
+from scripts.anomaly_scoring import EXPLAINED_PAYMENTS, FEATURE_COLUMNS
 from scripts.generate_artifacts import build_payload, export_marts
 
 
@@ -35,6 +36,13 @@ class SettlementCoreTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls) -> None:
         cls.engine.close()
+
+    @classmethod
+    def scored(cls) -> pd.DataFrame:
+        """One scoring run shared by the tests that only read it."""
+        if not hasattr(cls, "_scored"):
+            cls._scored = cls.engine.query("exception_scoring")
+        return cls._scored
 
     def test_strict_query_registry_requires_scope(self) -> None:
         self.assertEqual(QUERY_REQUIRED["close_summary"], {"scenario"})
@@ -93,9 +101,9 @@ class SettlementCoreTests(unittest.TestCase):
     def test_delayed_batch_progresses_from_gap_to_late_recovery(self) -> None:
         checkpoints = {
             "2024-10-10": (0, 0, 0),
-            "2024-10-14": (135, 36, 2),
-            "2024-10-16": (167, 5, 34),
-            "2025-01-10": (170, 2, 37),
+            "2024-10-14": (160, 21, 2),
+            "2024-10-16": (180, 15, 22),
+            "2025-01-10": (194, 1, 36),
         }
         for as_of, (matched, missing, late) in checkpoints.items():
             with self.subTest(as_of=as_of):
@@ -103,7 +111,7 @@ class SettlementCoreTests(unittest.TestCase):
                     "close_summary",
                     {"scenario": "delayed_travel_gbp", "as_of_date": as_of},
                 ).iloc[0]
-                self.assertEqual(int(row["eligible_count"]), 176)
+                self.assertEqual(int(row["eligible_count"]), 199)
                 self.assertEqual(int(row["matched_count"]), matched)
                 self.assertEqual(int(row["missing_count"]), missing)
                 self.assertEqual(int(row["late_count"]), late)
@@ -211,12 +219,13 @@ class SettlementCoreTests(unittest.TestCase):
         self.assertEqual(int(quality["failing_rows"].sum()), 0)
         self.assertIn("anomaly_features_complete", set(quality["check_id"]))
         self.assertIn("quality_screens_populated", set(quality["check_id"]))
-        self.assertIn("benford_digit_coverage", set(quality["check_id"]))
+        self.assertIn("exception_mix_coverage", set(quality["check_id"]))
+        self.assertIn("fraud_reason_coverage", set(quality["check_id"]))
 
     def test_exception_scoring_returns_one_row_per_eligible_payment_with_bounded_scores(
         self,
     ) -> None:
-        scored = self.engine.query("exception_scoring")
+        scored = self.scored()
         eligible = self.engine.connection.execute(
             "SELECT COUNT(*) FROM int_settlement_reconciliation"
         ).fetchone()[0]
@@ -231,18 +240,20 @@ class SettlementCoreTests(unittest.TestCase):
         )
         self.assertTrue((scored["anomaly_score"] >= 0).all())
         self.assertTrue((scored["anomaly_score"] <= 1).all())
-        self.assertTrue(set(scored["top_feature"]) <= set(FEATURE_COLUMNS))
-        for blob in scored["shap_values_json"]:
+        # Exactly the highest scores carry an explanation.
+        explained = scored[scored["shap_values_json"].notna()]
+        self.assertEqual(len(explained), EXPLAINED_PAYMENTS)
+        self.assertGreaterEqual(
+            explained["anomaly_score"].min(),
+            scored.loc[scored["shap_values_json"].isna(), "anomaly_score"].max(),
+        )
+        self.assertTrue(set(explained["top_feature"]) <= set(FEATURE_COLUMNS))
+        self.assertTrue(explained["top_feature_contribution"].notna().all())
+        for blob in explained["shap_values_json"]:
             self.assertEqual(set(json.loads(blob)), set(FEATURE_COLUMNS))
 
     def test_exception_scoring_is_deterministic_across_repeated_calls(self) -> None:
-        first = self.engine.query("exception_scoring")
-        second = self.engine.query("exception_scoring")
-        first_sorted = first.sort_values("payment_id").reset_index(drop=True)
-        second_sorted = second.sort_values("payment_id").reset_index(drop=True)
-        self.assertTrue(
-            (first_sorted["anomaly_score"] == second_sorted["anomaly_score"]).all()
-        )
+        pd.testing.assert_frame_equal(self.scored(), self.engine.query("exception_scoring"))
 
     def test_benford_conformity_returns_nine_digits_per_currency(self) -> None:
         benford = self.engine.query("benford_conformity")
@@ -269,9 +280,115 @@ class SettlementCoreTests(unittest.TestCase):
         self.assertFalse(screen.empty)
         for _, group in screen.sort_values("close_date").groupby("currency"):
             values = group["z_score"].tolist()
-            self.assertTrue(all(pd.isna(value) for value in values[:6]))
-            if len(values) > 6:
-                self.assertTrue(any(not pd.isna(value) for value in values[6:]))
+            self.assertTrue(all(pd.isna(value) for value in values[:28]))
+            self.assertFalse(any(pd.isna(value) for value in values[28:]))
+
+    def test_exception_rate_screen_catches_every_scripted_incident(self) -> None:
+        screen = self.engine.query("exception_rate_screen")
+        for item in self.manifest["scenarios"]:
+            row = screen[
+                (screen["close_date"] == item["closeDate"])
+                & (screen["currency"] == item["defaultCurrency"])
+            ].iloc[0]
+            self.assertEqual(
+                bool(row["breached"]), bool(item["incident"]), item["scenarioId"]
+            )
+        # Alarms stay rare enough to be worth reading.
+        self.assertLess(screen["breached"].fillna(False).mean(), 0.04)
+
+    def test_no_query_inherits_the_previous_callers_as_of_date(self) -> None:
+        for query_id in ("exception_rate_screen", "benford_conformity"):
+            before = self.engine.query(query_id)
+            self.engine.query(
+                "close_summary", {"scenario": "normal", "as_of_date": "2024-09-20"}
+            )
+            pd.testing.assert_frame_equal(before, self.engine.query(query_id))
+
+    def test_same_day_close_counts_payments_still_awaiting_settlement(self) -> None:
+        for as_of, awaiting in (("2024-09-17", True), ("2025-01-10", False)):
+            row = self.engine.query(
+                "close_summary", {"scenario": "normal", "as_of_date": as_of}
+            ).iloc[0]
+            expected = int(row["eligible_count"]) if awaiting else 0
+            self.assertEqual(int(row["awaiting_count"]), expected)
+
+    def test_merchant_history_uses_only_what_was_known_at_the_time(self) -> None:
+        # Features for early payments must not change once later settlements arrive.
+        sql = """
+            SELECT payment_id, merchant_rolling_avg_delay_days,
+                merchant_rolling_avg_amount_delta
+            FROM int_anomaly_features
+            WHERE transaction_date < TIMESTAMP '2024-09-17' ORDER BY payment_id
+        """
+        frames = []
+        for as_of in ("2024-09-17", None):
+            self.engine.query(
+                "close_summary", {"scenario": "normal", "as_of_date": as_of}
+            )
+            frames.append(self.engine.connection.execute(sql).df())
+        self.assertGreater(len(frames[0]), 100_000)
+        pd.testing.assert_frame_equal(*frames)
+
+    def test_merchant_history_never_mixes_currencies(self) -> None:
+        self.engine.query("close_summary", {"scenario": "normal"})
+        mismatches = self.engine.connection.execute(
+            """
+            WITH sampled AS (
+                SELECT * FROM int_anomaly_features
+                WHERE merchant_id IN (27, 545, 2353) AND payment_id % 7 = 0
+            )
+            SELECT COUNT(*), SUM(CASE
+                WHEN s.merchant_rolling_avg_amount_delta IS NOT DISTINCT FROM (
+                    SELECT CAST(AVG(CASE WHEN r.settlement_currency = r.transaction_currency
+                        THEN r.recorded_gross_minor_units - r.gross_minor_units END)
+                        AS DECIMAL(18, 6))
+                    FROM int_settlement_reconciliation AS r
+                    WHERE r.merchant_id = s.merchant_id
+                      AND r.transaction_currency = s.transaction_currency
+                      AND r.actual_settlement_date <= s.transaction_date
+                ) THEN 0 ELSE 1 END)
+            FROM sampled AS s
+            """
+        ).fetchone()
+        self.assertGreater(mismatches[0], 100)
+        self.assertEqual(int(mismatches[1]), 0)
+
+    def test_as_of_dates_outside_the_evidence_are_refused(self) -> None:
+        for as_of, message in (("2025-01-11", "after the snapshot"), ("2024-09-16", "before any")):
+            with self.assertRaisesRegex(ValueError, message):
+                self.engine.query("close_summary", {"scenario": "normal", "as_of_date": as_of})
+        with self.assertRaisesRegex(ValueError, "after the snapshot"):
+            self.engine.query("exception_scoring", {"as_of_date": "2030-01-01"})
+
+    def test_engine_cannot_reach_files_once_loaded(self) -> None:
+        for statement in (
+            "SELECT * FROM read_csv_auto('data/raw/merchants.csv')",
+            "SET enable_external_access = true",
+        ):
+            with self.assertRaises(duckdb.Error):
+                self.engine.connection.execute(statement)
+
+    def test_amount_flags_do_not_favour_a_customer_segment(self) -> None:
+        # Businesses simply buy bigger; that alone must not look suspicious.
+        rates = dict(self.engine.connection.execute(
+            """
+            SELECT c.segment, AVG(CASE WHEN f.flag_reason = 'Suspicious Amount Spike'
+                THEN 1.0 ELSE 0.0 END)
+            FROM stg_transactions AS t
+            JOIN stg_accounts AS a USING (account_id)
+            JOIN stg_customers AS c USING (customer_id)
+            LEFT JOIN stg_fraud_flags AS f USING (transaction_id)
+            WHERE t.transaction_type = 'purchase' AND t.status = 'completed'
+            GROUP BY c.segment
+            """
+        ).fetchall())
+        self.assertLess(max(rates.values()) / min(rates.values()), 1.5, rates)
+
+    def test_payment_id_rejects_non_ascii_digits(self) -> None:
+        with self.assertRaisesRegex(ValueError, "positive integer"):
+            self.engine.query(
+                "payment_trace", {"scenario": "normal", "payment_id": "\u00b2"}
+            )
 
     def test_generator_reproduces_checked_snapshot(self) -> None:
         checked_raw = PROJECT_ROOT / "data" / "raw"
@@ -303,8 +420,10 @@ class SettlementCoreTests(unittest.TestCase):
             [row["analysisAsOfDate"] for row in payload["dailyClose"]],
             ["2024-11-12", "2024-11-15", "2024-11-18", "2025-01-10"],
         )
-        self.assertEqual(payload["dailyClose"][-1]["coverageBps"], 9_755)
-        self.assertEqual(payload["exceptionSummary"][3]["count"], 47)
+        self.assertEqual(payload["dailyClose"][-1]["coverageBps"], 9_785)
+        self.assertEqual(payload["exceptionSummary"][3]["count"], 45)
+        # The watched metric must be one the incident actually moves.
+        self.assertEqual(payload["recommendation"]["successMetricId"], "fee_delta")
         for row in payload["dailyClose"]:
             self.assertEqual(row["overdueValue"]["currency"], row["currency"])
             self.assertIsInstance(row["overdueValue"]["minorUnits"], int)

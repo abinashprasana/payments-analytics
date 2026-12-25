@@ -32,6 +32,9 @@ SELECT
     SUM(CASE WHEN is_late THEN gross_minor_units ELSE 0 END) AS late_minor_units,
     SUM(CASE WHEN is_disputed THEN 1 ELSE 0 END) AS disputed_count,
     SUM(CASE WHEN is_disputed THEN gross_minor_units ELSE 0 END) AS disputed_minor_units,
-    SUM(CASE WHEN is_sla_breach THEN 1 ELSE 0 END) AS sla_breach_count
+    SUM(CASE WHEN is_sla_breach THEN 1 ELSE 0 END) AS sla_breach_count,
+    -- Unsettled but not yet due: neither matched nor an exception.
+    SUM(CASE WHEN settlement_id IS NULL AND NOT is_missing THEN 1 ELSE 0 END)
+        AS awaiting_count
 FROM int_settlement_reconciliation
 GROUP BY close_date, transaction_currency;

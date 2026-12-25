@@ -70,8 +70,8 @@ class CaseStudyArtifactTests(unittest.TestCase):
             {
                 "sourceTables": 7,
                 "transactions": 600_000,
-                "eligiblePurchases": 456_398,
-                "settlements": 475_162,
+                "eligiblePurchases": 449_907,
+                "settlements": 468_723,
             },
         )
 
@@ -91,7 +91,7 @@ class CaseStudyArtifactTests(unittest.TestCase):
             list(PRIMARY_PRECEDENCE),
         )
         self.assertIn(
-            "37 payments on this GBP close classify as late",
+            "36 payments on this GBP close classify as late",
             next(
                 item["expectedSignal"]
                 for item in self.payload["scenarios"]
@@ -105,14 +105,15 @@ class CaseStudyArtifactTests(unittest.TestCase):
         sql = json.loads(sorted(results.glob("freeform_questions_*.json"))[-1].read_text(encoding="utf-8"))
         headline = self.payload["evaluation"]
         self.assertEqual(headline["model"], tool["meta"]["model"])
-        self.assertEqual(
-            (headline["toolPath"]["correct"], headline["toolPath"]["total"]),
-            (tool["draft"]["overall"]["end_to_end"]["successes"], tool["draft"]["overall"]["end_to_end"]["total"]),
-        )
-        self.assertEqual(
-            (headline["ownSql"]["correct"], headline["ownSql"]["total"]),
-            (sql["draft"]["answer_accuracy"]["successes"], sql["draft"]["answer_accuracy"]["total"]),
-        )
+        self.assertEqual(headline["datasetVersion"], tool["meta"]["dataset"])
+        self.assertEqual(tool["meta"]["dataset"], sql["meta"]["dataset"])
+        # Both rates cover the same questions, or the comparison means nothing.
+        shared = {t["id"] for t in tool["trials"] if t.get("end_to_end") is not None} & {
+            t["id"] for t in sql["trials"] if t["answer_found"] is not None
+        }
+        self.assertGreater(len(shared), 0)
+        self.assertEqual(headline["toolPath"]["total"], len(shared))
+        self.assertEqual(headline["ownSql"]["total"], len(shared))
 
     def test_daily_close_is_one_close_observed_across_real_as_of_states(self) -> None:
         rows = self.payload["dailyClose"]
@@ -124,13 +125,13 @@ class CaseStudyArtifactTests(unittest.TestCase):
         self.assertEqual({row["currency"] for row in rows}, {"EUR"})
         self.assertEqual(
             [row["matchedCount"] for row in rows],
-            [0, 310, 311, 318],
+            [0, 311, 314, 319],
         )
         self.assertEqual(
             [row["coverageBps"] for row in rows],
-            [0, 9_509, 9_540, 9_755],
+            [0, 9_540, 9_632, 9_785],
         )
-        self.assertIn("310 of 326", self.payload["question"]["conciseAnswer"])
+        self.assertIn("311 of 326", self.payload["question"]["conciseAnswer"])
         self.assertIn(
             "fee-mismatch exceptions",
             self.payload["question"]["conciseAnswer"],

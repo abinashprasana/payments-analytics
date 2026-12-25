@@ -24,6 +24,12 @@ def new_app(**query_params: str) -> AppTest:
     return app.run(timeout=120)
 
 
+def location(app: AppTest, name: str) -> str:
+    """One deep-link value. Older Streamlit releases return it as a list."""
+    value = app.query_params[name]
+    return value[0] if isinstance(value, list) else value
+
+
 def by_label(elements: Any, label: str) -> Any:
     return next(element for element in elements if element.label == label)
 
@@ -152,8 +158,8 @@ class WorkbenchAppTests(unittest.TestCase):
         app = new_app(view="unknown", scenario="not-a-scenario", payment_id="bad")
         self.assert_clean_run(app)
         self.assertEqual(app.radio[0].value, "close")
-        self.assertEqual(app.query_params["view"], ["close"])
-        self.assertEqual(app.query_params["scenario"], ["normal"])
+        self.assertEqual(location(app, "view"), "close")
+        self.assertEqual(location(app, "scenario"), "normal")
         self.assertNotIn("payment_id", app.query_params)
         scenario = by_label(app.selectbox, "Synthetic scenario")
         self.assertEqual(scenario.value, "normal")
@@ -180,7 +186,7 @@ class WorkbenchAppTests(unittest.TestCase):
             "delayed_travel_gbp"
         ).run(timeout=120)
         self.assert_clean_run(app)
-        self.assertEqual(app.query_params["scenario"], ["delayed_travel_gbp"])
+        self.assertEqual(location(app, "scenario"), "delayed_travel_gbp")
         self.assertEqual(by_label(app.selectbox, "Currency").value, "GBP")
         self.assertEqual(by_label(app.date_input, "As-of date").value, date(2024, 10, 14))
 
@@ -218,7 +224,7 @@ class WorkbenchAppTests(unittest.TestCase):
             payment_id="not-an-id",
         )
         self.assert_clean_run(app)
-        payment_id = app.query_params["payment_id"][0]
+        payment_id = location(app, "payment_id")
         self.assertTrue(payment_id.isdigit())
         self.assertIn(
             f"Payment `not-an-id` is not valid in this scenario. Showing `{payment_id}` instead.",
@@ -228,7 +234,7 @@ class WorkbenchAppTests(unittest.TestCase):
     def test_review_notes_and_resolution_status_are_session_only_and_resettable(self) -> None:
         app = new_app(view="trace", scenario="delayed_travel_gbp")
         self.assert_clean_run(app)
-        payment_id = app.query_params["payment_id"][0]
+        payment_id = location(app, "payment_id")
 
         by_label(app.selectbox, "Session review status").select("Investigating")
         by_label(app.text_area, "Session note").input("Checked settlement evidence")

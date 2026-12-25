@@ -1,4 +1,4 @@
-"""Generate the deterministic Payments Analytics v5 synthetic snapshot.
+"""Generate the deterministic Payments Analytics v6 synthetic snapshot.
 
 Traffic is generated first, as it would happen. Each scripted incident in
 data/scenarios.json is then an event with a cause (a settlement partner outage,
@@ -20,6 +20,13 @@ breaks for an everyday reason (a risk-review hold, a scheme fee passed through,
 a partial capture, a payout routed to the wrong currency account, a compliance
 hold, a chargeback), so every close shows the usual mix of exceptions and a
 scripted incident stands out against it rather than against zero.
+
+No category is left empty. Every exception reason occurs in every merchant
+category and currency each month, every review reason holds a real share of the
+flags, and every country has merchants in every category. Chance zeros are
+filled by moving an exception within the same close, so rates do not change.
+Combinations that cannot happen stay at zero: a transfer has no merchant and no
+card, and a merchant account makes no purchases.
 """
 
 from __future__ import annotations
@@ -27,6 +34,7 @@ from __future__ import annotations
 import bisect
 import csv
 import datetime as dt
+import functools
 import itertools
 import json
 import math
@@ -70,7 +78,7 @@ BACKGROUND_RATES = {
     "missing": 0.008,           # held for a compliance review, not yet released
     "disputed": 0.007,          # chargeback raised by the cardholder
 }
-EXPECTED_SETTLEMENTS = 475_162
+EXPECTED_SETTLEMENTS = 468_723
 
 # Every country settles in one of the four supported currencies.
 COUNTRY_CURRENCY = {
@@ -89,22 +97,22 @@ COUNTRY_WEIGHTS = {
 # (restaurants and pubs) about 22% at about GBP 18, travel about 8% at about
 # GBP 37, household goods about 2% at about GBP 84. Medians sit near mean / 1.5.
 # The shares describe one acquirer's merchant book rather than national spend:
-# UK Finance sets the order, and a floor keeps the smaller categories visible
-# on a single day's close.
+# UK Finance sets the order, and a 10% floor gives the smaller categories
+# enough payments to read on a single day's close.
 CATEGORY_PROFILES = {
-    "Food & Beverage": (15.0, 0.75, .27, .21, 0.4, 0.5),
-    "Entertainment": (14.0, 0.80, .16, .15, 1.2, 1.2),
-    "Retail": (30.0, 0.95, .15, .16, 3.0, 1.0),
-    "Travel": (45.0, 1.20, .09, .10, 2.0, 2.2),
-    "Services": (55.0, 0.95, .09, .11, 1.0, 1.0),
-    "Electronics": (90.0, 0.90, .08, .10, 3.0, 2.0),
-    "Healthcare": (35.0, 0.85, .08, .09, 0.6, 0.6),
-    "Utilities": (60.0, 0.60, .08, .08, 0.2, 0.3),
+    "Food & Beverage": (15.0, 0.75, .20, .17, 0.4, 0.5),
+    "Entertainment": (14.0, 0.80, .15, .14, 1.2, 1.2),
+    "Retail": (30.0, 0.95, .15, .15, 3.0, 1.0),
+    "Travel": (45.0, 1.20, .10, .11, 2.0, 2.2),
+    "Services": (55.0, 0.95, .10, .11, 1.0, 1.0),
+    "Electronics": (90.0, 0.90, .10, .11, 3.0, 2.0),
+    "Healthcare": (35.0, 0.85, .10, .11, 0.6, 0.6),
+    "Utilities": (60.0, 0.60, .10, .10, 0.2, 0.4),
 }
 SHARE_BANDS = {
-    "Food & Beverage": (.24, .32), "Entertainment": (.13, .19), "Retail": (.12, .18),
-    "Travel": (.07, .11), "Services": (.07, .11), "Electronics": (.06, .10),
-    "Healthcare": (.06, .10), "Utilities": (.05, .09),
+    "Food & Beverage": (.18, .22), "Entertainment": (.135, .165), "Retail": (.135, .165),
+    "Travel": (.095, .115), "Services": (.095, .115), "Electronics": (.095, .115),
+    "Healthcare": (.095, .115), "Utilities": (.095, .115),
 }
 # How strongly each everyday exception leans towards a kind of payment.
 LATE_CATEGORY = {"Travel": 1.5, "Electronics": 1.3}
@@ -118,9 +126,20 @@ SEGMENT_AMOUNT = {"retail": 1.0, "business": 2.5, "premium": 1.8}
 SEGMENT_ACTIVITY = {"retail": 1.0, "business": 1.4, "premium": 1.3}
 ACCOUNT_ACTIVITY = {"current": 1.0, "savings": 0.35, "merchant": 0.6}
 PURCHASE_SHARE = {"current": .87, "savings": .15, "merchant": 0.0}
-RISK_TERMS = {"low": (150, 3), "medium": (250, 3), "high": (400, 5)}
+RISK_SHARES = {"low": .80, "medium": .15, "high": .05}
+# Contract terms: a category base plus a risk uplift, and a longer payout
+# deadline for riskier merchants. Low-risk rates of 1.2% to 1.9% sit around the
+# 1.5% to 2% most small merchants pay in the RBA's 2024 review of card costs.
+CATEGORY_FEE_BPS = {
+    "Food & Beverage": 140, "Entertainment": 160, "Retail": 150, "Travel": 190,
+    "Services": 170, "Electronics": 160, "Healthcare": 150, "Utilities": 120,
+}
+RISK_TERMS = {"low": (0, 3), "medium": (70, 4), "high": (200, 5)}
+SECOND_REASON_RATE = 0.035   # exceptions that also break a second rule
+REFUND_DELAY_RATE = 0.03
+CARD_TEST_BURSTS = 1_100       # runs of small payments minutes apart
 RISK_FAILURE = {"low": 0.0, "medium": 0.4, "high": 0.9}
-RISK_FRAUD = {"low": 0.0, "medium": 0.6, "high": 1.4}
+RISK_FRAUD = {"low": 0.0, "medium": 0.3, "high": 0.7}
 RISK_DISPUTE = {"low": 1.0, "medium": 1.8, "high": 3.5}
 
 # Card traffic: quiet overnight, lunchtime and early-evening peaks.
@@ -145,14 +164,19 @@ HOLIDAYS = frozenset(
     for month, day in ((1, 1), (12, 25), (12, 26))
 )
 
+# Review rule -> (label, share of flags). Card-not-present leads because it is
+# by far the most common card fraud: UK Finance counted 3.2m remote purchase
+# cases in 2025, against 449k lost or stolen and 103k card ID theft. No source
+# publishes a split by alert rule, so the exact shares are an assumption. Rules
+# are filled in this order, scarcest signal first.
 FRAUD_REASONS = {
-    "amount": "Suspicious Amount Spike",
-    "cross_border": "High Risk Country Match",
-    "velocity": "Velocity Limit Exceeded",
-    "new_account": "Mismatched Billing Details",
-    "risk": "Card-Not-Present Anomaly",
-    "night": "Card-Not-Present Anomaly",
+    "velocity": ("Velocity Limit Exceeded", .15),
+    "new_account": ("Mismatched Billing Details", .10),
+    "cross_border": ("High Risk Country Match", .15),
+    "card_not_present": ("Card-Not-Present Anomaly", .35),
+    "amount": ("Suspicious Amount Spike", .25),
 }
+MAX_TRANSFER_FLAG_SHARE = .20
 TIMESTAMP = "%Y-%m-%d %H:%M:%S"
 
 _fake = Faker()
@@ -165,6 +189,8 @@ _incident_reach: dict[str, set[int]] = {}
 _incident_hits: dict[int, str] = {}
 # transaction id -> everyday exception reason given to it
 _background_hits: dict[int, str] = {}
+# transaction id -> second everyday reason on the same payment
+_second_hits: dict[int, str] = {}
 
 
 def reset_seed() -> None:
@@ -173,9 +199,10 @@ def reset_seed() -> None:
     random.seed(SEED)
     Faker.seed(SEED)
     _fake = Faker()
+    _incidents.cache_clear()
     for state in (
         _customer_end, _account_window, _merchant_popularity,
-        _incident_reach, _incident_hits, _background_hits,
+        _incident_reach, _incident_hits, _background_hits, _second_hits,
     ):
         state.clear()
 
@@ -184,8 +211,10 @@ def _manifest() -> dict[str, Any]:
     return json.loads(SCENARIO_MANIFEST.read_text(encoding="utf-8"))
 
 
+@functools.cache
 def _incidents() -> list[dict[str, Any]]:
-    """Scenarios that carry an incident, with parsed dates."""
+    """Scenarios that carry an incident, with parsed dates. Read once per run:
+    every completed purchase is checked against this list."""
     found = []
     for item in _manifest()["scenarios"]:
         incident = item.get("incident")
@@ -359,7 +388,7 @@ def generate_accounts(customers: list[dict[str, Any]]) -> list[dict[str, Any]]:
             account_type = _weighted({"current": .92, "savings": .08})
         else:
             opened = _uniform_date(joined, max(joined, customer_end - dt.timedelta(days=30)))
-            merchant_share = .25 if customer["segment"] == "business" else .05
+            merchant_share = .60 if customer["segment"] == "business" else .05
             account_type = _weighted({
                 "savings": .65 - merchant_share, "current": .35, "merchant": merchant_share,
             })
@@ -390,8 +419,10 @@ def generate_accounts(customers: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     for customer in customers:
         add(customer, primary=True)
+    # Businesses open extra accounts, including merchant accounts, more often.
+    extra = _Pool(customers, [3.0 if row["segment"] == "business" else 1.0 for row in customers])
     while len(rows) < NUM_ACCOUNTS:
-        add(random.choice(customers), primary=False)
+        add(extra.draw(), primary=False)
     _write_rows("accounts.csv", rows)
     return rows
 
@@ -399,22 +430,26 @@ def generate_accounts(customers: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def generate_merchants() -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     shares = {name: profile[3] for name, profile in CATEGORY_PROFILES.items()}
+    # One established merchant per country and category, so none is empty.
+    anchors = list(itertools.product(COUNTRY_WEIGHTS, MERCHANT_CATEGORIES))
     for merchant_id in range(1, NUM_MERCHANTS + 1):
+        anchor = anchors[merchant_id - 1] if merchant_id <= len(anchors) else None
         registered = (
             _uniform_date(HISTORY_START, START_DATE - dt.timedelta(days=1))
-            if random.random() < .80
+            if anchor or random.random() < .80
             else _uniform_date(START_DATE, END_DATE - dt.timedelta(days=120))
         )
         rows.append({
             "merchant_id": merchant_id,
             "merchant_name": _fake.company(),
-            "category": _weighted(shares),
-            "country": _weighted(COUNTRY_WEIGHTS),
+            "category": anchor[1] if anchor else _weighted(shares),
+            "country": anchor[0] if anchor else _weighted(COUNTRY_WEIGHTS),
             "registration_date": registered.isoformat(),
-            "risk_tier": _weighted({"low": .85, "medium": .12, "high": .03}),
+            "risk_tier": _weighted(RISK_SHARES),
         })
         # Pareto popularity gives the usual long tail of small merchants.
-        _merchant_popularity[merchant_id] = min(random.paretovariate(0.95), 400.0)
+        popularity = min(random.paretovariate(0.95), 400.0)
+        _merchant_popularity[merchant_id] = max(popularity, 3.0) if anchor else popularity
     _write_rows("merchants.csv", rows)
     return rows
 
@@ -515,6 +550,42 @@ def _add_refunds(transactions: list[dict[str, Any]], merchants: list[dict[str, A
     raise RuntimeError("Not enough refundable purchases")
 
 
+def _card_testing_bursts(
+    count: int,
+    accounts: _Pool,
+    merchants: _Pool,
+    registered: dict[int, dt.date],
+) -> list[dict[str, Any]]:
+    """Runs of small payments on one account within minutes, as card testing does."""
+    rows: list[dict[str, Any]] = []
+    while count:
+        account = accounts.draw()
+        if account["account_type"] != "current":
+            continue
+        start, end = _account_window[account["account_id"]]
+        merchant = merchants.draw()
+        start = max(start, registered[merchant["merchant_id"]])
+        if start > end:
+            continue
+        moment = _timestamp(_seasonal_date(start, end)).replace(minute=random.randint(0, 20))
+        for _ in range(random.randint(4, 6)):
+            amount = _money(random.uniform(1, 25))
+            rows.append({
+                "account_id": account["account_id"],
+                "merchant_id": merchant["merchant_id"],
+                "amount": amount,
+                "currency": account["currency"],
+                "transaction_date": moment.strftime(TIMESTAMP),
+                "transaction_type": "purchase",
+                "status": _status(moment.date(), _failure_probability(amount, merchant["risk_tier"])),
+                "_parent": None,
+                "_seq": len(rows),
+            })
+            moment += dt.timedelta(seconds=random.randint(40, 400))
+        count -= 1
+    return rows
+
+
 def generate_transactions(
     customers: list[dict[str, Any]],
     accounts: list[dict[str, Any]],
@@ -543,8 +614,14 @@ def generate_transactions(
         )
     account_pool = _Pool(accounts, activity)
 
-    rows: list[dict[str, Any]] = []
-    for _ in range(NUM_TRANSACTIONS - NUM_REFUNDS):
+    category_of = {row["merchant_id"]: row["category"] for row in merchants}
+    rows = _card_testing_bursts(
+        CARD_TEST_BURSTS,
+        account_pool,
+        _Pool(merchants, [CATEGORY_PROFILES[category_of[m["merchant_id"]]][2] for m in merchants]),
+        {row["merchant_id"]: dt.date.fromisoformat(row["registration_date"]) for row in merchants},
+    )
+    while len(rows) < NUM_TRANSACTIONS - NUM_REFUNDS:
         account = account_pool.draw()
         start, end = _account_window[account["account_id"]]
         segment = segment_by_customer[account["customer_id"]]
@@ -606,12 +683,13 @@ def generate_transactions(
 
 
 def generate_merchant_terms(merchants: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Base terms by risk tier; repriced merchants get a second, cheaper term."""
+    """Terms by category and risk tier; repriced merchants get a second, cheaper term."""
     repricing = next((i for i in _incidents() if i["type"] == "stale_fee_schedule"), None)
     repriced = _incident_reach.get(repricing["scenarioId"], set()) if repricing else set()
     rows: list[dict[str, Any]] = []
     for merchant in merchants:
-        fee_bps, sla_days = RISK_TERMS[merchant["risk_tier"]]
+        uplift, sla_days = RISK_TERMS[merchant["risk_tier"]]
+        fee_bps = CATEGORY_FEE_BPS[merchant["category"]] + uplift
         common = {
             "merchant_id": merchant["merchant_id"],
             "valid_from": merchant["registration_date"],
@@ -657,6 +735,15 @@ INCIDENT_REASON = {
 }
 
 
+# A second break can only be a later rule in the queue's order, so it never
+# changes the primary label. Cover is the share of exceptions that can take one.
+SECOND_REASONS = {
+    "currency_mismatch": ("late",), "amount_mismatch": ("late", "disputed"),
+    "fee_mismatch": ("late", "disputed"), "late": ("disputed",),
+}
+SECOND_REASON_COVER = sum(BACKGROUND_RATES[r] for r in SECOND_REASONS) / sum(BACKGROUND_RATES.values())
+
+
 class _BackgroundExceptions:
     """Give at most one everyday exception to each completed purchase.
 
@@ -700,6 +787,57 @@ class _BackgroundExceptions:
                     self.assigned[tx["transaction_id"]] = reason
                 taken = {tx["transaction_id"] for tx in picked}
                 open_payments = [tx for tx in open_payments if tx["transaction_id"] not in taken]
+        self._fill_empty_months(closes)
+        self.second = {
+            tx_id: random.choice(SECOND_REASONS[reason])
+            for tx_id, reason in self.assigned.items()
+            if reason in SECOND_REASONS and random.random() < SECOND_REASON_RATE / SECOND_REASON_COVER
+        }
+
+    def _on_time(self, tx: dict[str, Any]) -> bool:
+        """Whether a business day falls inside the deadline. Holiday payments
+        settle late whatever else is wrong, so they cannot represent a reason."""
+        day = _parse(tx["transaction_date"]).date()
+        sla_days = RISK_TERMS[self.merchant_by_id[tx["merchant_id"]]["risk_tier"]][1]
+        return any(_is_business_day(day + dt.timedelta(days=n)) for n in range(1, sla_days + 1))
+
+    def _fill_empty_months(self, closes: dict[tuple[str, str], list[dict[str, Any]]]) -> None:
+        """Give every reason a payment in every category each month.
+
+        A rare reason in a small category can miss a month by chance. One of the
+        same reason moves to it from the best-served category on the same close,
+        so no close, month or currency total changes.
+        """
+        months: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
+        for close in sorted(closes):
+            months[(close[0][:7], close[1])].append(close)
+        category = lambda tx: self.merchant_by_id[tx["merchant_id"]]["category"]  # noqa: E731
+        for month_closes in months.values():
+            for reason in BACKGROUND_RATES:
+                held = Counter(
+                    category(tx) for close in month_closes for tx in closes[close]
+                    if self.assigned.get(tx["transaction_id"]) == reason and self._on_time(tx)
+                )
+                for empty in [name for name in MERCHANT_CATEGORIES if not held[name]]:
+                    for close in random.sample(month_closes, len(month_closes)):
+                        givers = [
+                            tx for tx in closes[close]
+                            if self.assigned.get(tx["transaction_id"]) == reason
+                            and (held[category(tx)] > 1 or not self._on_time(tx))
+                        ]
+                        takers = [
+                            tx for tx in closes[close]
+                            if tx["transaction_id"] not in self.assigned
+                            and category(tx) == empty and self._on_time(tx)
+                        ]
+                        if givers and takers:
+                            giver = max(givers, key=lambda tx: (held[category(tx)], tx["transaction_id"]))
+                            taker = random.choice(takers)
+                            held[category(giver)] -= self._on_time(giver)
+                            held[empty] += 1
+                            del self.assigned[giver["transaction_id"]]
+                            self.assigned[taker["transaction_id"]] = reason
+                            break
 
     def _weights(self, tx: dict[str, Any]) -> dict[str, float]:
         merchant = self.merchant_by_id[tx["merchant_id"]]
@@ -739,11 +877,14 @@ def generate_settlements(
         sla_days = int(term["settlement_sla_days"])
         gross = _money(tx["amount"])
         status = "settled"
-        reason = None
+        reason = second = None
         if tx["transaction_type"] == "refund":
             # Refunds are debited from the merchant's next payout, with no fee.
             fee, settled = Decimal("0.00"), -gross
             settle_day = _settlement_day(tx_day, sla_days)
+            if random.random() < REFUND_DELAY_RATE:
+                settle_day = _add_business_days(tx_day + dt.timedelta(days=sla_days), random.randint(1, 4))
+                status = "delayed"
         else:
             incident = _incident_for(tx, tx_day)
             if incident:
@@ -751,6 +892,9 @@ def generate_settlements(
             reason = None if incident else background.draw(tx)
             if reason:
                 _background_hits[tx_id] = reason
+                second = background.second.get(tx_id)
+                if second:
+                    _second_hits[tx_id] = second
             if (incident and incident["type"] == "lost_settlement_file") or reason == "missing":
                 continue
             applied_bps = int(term["fee_rate_bps"])
@@ -773,13 +917,13 @@ def generate_settlements(
             if incident and incident["type"] == "partner_outage":
                 settle_day = tx_day + dt.timedelta(days=sla_days + 3)
                 status = "delayed"
-            elif reason == "late":
+            elif "late" in (reason, second):
                 due = tx_day + dt.timedelta(days=sla_days)
                 settle_day = _add_business_days(due, random.randint(1, 4))
                 status = "delayed"
             else:
                 settle_day = _settlement_day(tx_day, sla_days)
-            if reason == "disputed":
+            if "disputed" in (reason, second):
                 status = "disputed"
         rows.append({
             "transaction_id": tx_id,
@@ -810,41 +954,83 @@ def generate_settlements(
     return output
 
 
+def _rapid_payments(transactions: list[dict[str, Any]]) -> set[int]:
+    """Payments that are the third or later on one account inside an hour."""
+    recent: dict[int, list[dt.datetime]] = defaultdict(list)
+    rapid = set()
+    for tx in transactions:  # already in time order
+        if tx["transaction_type"] == "refund":
+            continue
+        when = _parse(tx["transaction_date"])
+        times = [t for t in recent[tx["account_id"]] if when - t <= dt.timedelta(hours=1)] + [when]
+        recent[tx["account_id"]] = times
+        if len(times) >= 3:
+            rapid.add(tx["transaction_id"])
+    return rapid
+
+
 def generate_fraud_flags(
     transactions: list[dict[str, Any]],
+    customers: list[dict[str, Any]],
     accounts: list[dict[str, Any]],
     merchants: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    account_by_id = {row["account_id"]: row for row in accounts}
-    merchant_by_id = {row["merchant_id"]: row for row in merchants}
-    amounts: dict[int, list[float]] = {}
-    daily: Counter[tuple[int, str]] = Counter()
-    for tx in transactions:
-        amounts.setdefault(tx["account_id"], []).append(float(tx["amount"]))
-        daily[(tx["account_id"], tx["transaction_date"][:10])] += 1
-    typical = {account_id: statistics.median(values) for account_id, values in amounts.items()}
+    """Fill each review rule's share with the highest-scoring payments it covers.
 
-    scored = []
+    Amounts are judged against what is normal for that category and segment.
+    One shared score let large transfers win every flag, which left three of the
+    five rules unused.
+    """
+    opened = {row["account_id"]: dt.date.fromisoformat(row["opened_date"]) for row in accounts}
+    segment_of = {row["customer_id"]: row["segment"] for row in customers}
+    usual_size = {
+        row["account_id"]: SEGMENT_AMOUNT[segment_of[row["customer_id"]]] for row in accounts
+    }
+    merchant_by_id = {row["merchant_id"]: row for row in merchants}
+    rapid = _rapid_payments(transactions)
+
+    candidates: dict[str, list[tuple[float, int, dict[str, Any]]]] = defaultdict(list)
     for tx in transactions:
         if tx["status"] == "failed" or tx["transaction_type"] == "refund":
             continue
-        account = account_by_id[tx["account_id"]]
         when = _parse(tx["transaction_date"])
         merchant = merchant_by_id.get(tx["merchant_id"]) if tx["merchant_id"] != "" else None
-        components = {
-            "amount": 1.2 * max(0.0, math.log(float(tx["amount"]) / typical[tx["account_id"]])),
-            "risk": RISK_FRAUD[merchant["risk_tier"]] if merchant else 0.0,
-            "cross_border": 0.9 if merchant and COUNTRY_CURRENCY[merchant["country"]] != account["currency"] else 0.0,
-            "night": 0.7 if when.hour < 5 else 0.0,
-            "new_account": 0.6 if (when.date() - dt.date.fromisoformat(account["opened_date"])).days < 30 else 0.0,
-            "velocity": 0.8 if daily[(tx["account_id"], tx["transaction_date"][:10])] >= 4 else 0.0,
+        median, sigma = CATEGORY_PROFILES[merchant["category"]][:2] if merchant else (300.0, 1.1)
+        if merchant:  # transfers are drawn from one distribution for every segment
+            median *= usual_size[tx["account_id"]]
+        unusual = math.log(float(tx["amount"]) / median) / sigma
+        risk = RISK_FRAUD[merchant["risk_tier"]] if merchant else 0.0
+        night = 0.7 if when.hour < 5 else 0.0
+        score = 0.5 * max(0.0, unusual) + risk + night + random.gauss(0, 0.5)
+        applies = {
+            "velocity": tx["transaction_id"] in rapid,
+            "new_account": (when.date() - opened[tx["account_id"]]).days < 30,
+            "cross_border": bool(merchant) and COUNTRY_CURRENCY[merchant["country"]] != tx["currency"],
+            "card_not_present": bool(merchant) and (risk + night > 0 or unusual > 0.5),
+            "amount": unusual > 1.5,
         }
-        score = sum(components.values()) + random.gauss(0, 0.35)
-        scored.append((score, tx["transaction_id"], tx, max(components, key=components.get)))
-    scored.sort(key=lambda item: (-item[0], item[1]))
+        for rule, hit in applies.items():
+            if hit:
+                candidates[rule].append((unusual if rule == "amount" else score, tx["transaction_id"], tx))
+
+    chosen: dict[int, tuple[dict[str, Any], str]] = {}
+    transfers_left = int(NUM_FRAUD_FLAGS * MAX_TRANSFER_FLAG_SHARE)
+    for rule, (label, share) in FRAUD_REASONS.items():
+        wanted = round(NUM_FRAUD_FLAGS * share)
+        for _, tx_id, tx in sorted(candidates[rule], key=lambda item: (-item[0], item[1])):
+            if not wanted:
+                break
+            is_transfer = tx["transaction_type"] == "transfer"
+            if tx_id in chosen or (is_transfer and not transfers_left):
+                continue
+            chosen[tx_id] = (tx, label)
+            transfers_left -= is_transfer
+            wanted -= 1
+        if wanted:
+            raise RuntimeError(f"Only {len(candidates[rule])} payments qualify for {label}")
 
     flags = []
-    for _, _, tx, driver in scored[:NUM_FRAUD_FLAGS]:
+    for tx, label in chosen.values():
         flagged = _parse(tx["transaction_date"]) + dt.timedelta(minutes=random.randint(1, 180))
         recent = flagged.date() > END_DATE - dt.timedelta(days=21)
         unresolved = random.random() < (.85 if recent else .03)
@@ -854,7 +1040,7 @@ def generate_fraud_flags(
         flags.append({
             "transaction_id": tx["transaction_id"],
             "flagged_date": flagged.strftime(TIMESTAMP),
-            "flag_reason": FRAUD_REASONS[driver],
+            "flag_reason": label,
             "is_resolved": not unresolved,
             "resolved_date": "" if unresolved else resolved.strftime(TIMESTAMP),
         })
@@ -917,6 +1103,8 @@ def scenario_report(tables: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
             if reason:
                 reasons[reason] += 1
                 flagged[category] += 1
+            if tx["transaction_id"] in _second_hits:
+                reasons[_second_hits[tx["transaction_id"]]] += 1
         report[item["scenarioId"]] = {
             "reasons": {name: reasons[name] for name in EXCEPTION_REASONS},
             "categories": {name: [flagged[name], payments[name]] for name in MERCHANT_CATEGORIES},
@@ -929,6 +1117,85 @@ def scenario_report(tables: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
             "by_category": dict(hits.most_common()),
         }
     return report
+
+
+def balance_report(tables: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    """Shares of every categorical field, and the thinnest combinations."""
+    merchant_by_id = {row["merchant_id"]: row for row in tables["merchants"]}
+    tx_by_id = {row["transaction_id"]: row for row in tables["transactions"]}
+    months = sorted({tx["transaction_date"][:7] for tx in tables["transactions"]})
+
+    def share(rows: list[dict[str, Any]], field: str) -> dict[str, float]:
+        counts = Counter(row[field] for row in rows)
+        return {str(name): round(count / len(rows), 4) for name, count in counts.most_common()}
+
+    mix: Counter[tuple[str, str, str, str]] = Counter()
+    trade: Counter[tuple[str, str]] = Counter()
+    incident_reasons = {i["scenarioId"]: INCIDENT_REASON[i["type"]] for i in _incidents()}
+    for tx in tables["transactions"]:
+        if tx["transaction_type"] != "purchase" or tx["status"] != "completed":
+            continue
+        merchant = merchant_by_id[tx["merchant_id"]]
+        trade[(merchant["country"], merchant["category"])] += 1
+        tx_id = tx["transaction_id"]
+        reason = incident_reasons.get(_incident_hits.get(tx_id, "")) or _background_hits.get(tx_id)
+        if reason:
+            mix[(tx["transaction_date"][:7], tx["currency"], merchant["category"], reason)] += 1
+    currencies = sorted(set(COUNTRY_CURRENCY.values()))
+    flags = tables["fraud_flags"]
+    flagged = [tx_by_id[row["transaction_id"]] for row in flags]
+    flag_mix = Counter(
+        (merchant_by_id[tx["merchant_id"]]["category"], row["flag_reason"])
+        for tx, row in zip(flagged, flags) if tx["merchant_id"] != ""
+    )
+    labels = [label for label, _ in FRAUD_REASONS.values()]
+    refunds = {tx["transaction_id"] for tx in tables["transactions"] if tx["transaction_type"] == "refund"}
+    return {
+        "risk_tier": share(tables["merchants"], "risk_tier"),
+        "account_type": share(tables["accounts"], "account_type"),
+        "segment": share(tables["customers"], "segment"),
+        "settlement_sla_days": share(tables["merchant_terms"], "settlement_sla_days"),
+        "flag_reason": share(flags, "flag_reason"),
+        "flags_on_transfers": round(sum(tx["merchant_id"] == "" for tx in flagged) / len(flags), 4),
+        "second_reason_share": round(len(_second_hits) / (len(_background_hits) + len(_incident_hits)), 4),
+        "delayed_refunds": round(sum(
+            row["status"] == "delayed" and row["transaction_id"] in refunds for row in tables["settlements"]
+        ) / len(refunds), 4),
+        "empty_exception_months": sum(
+            not mix[cell] for cell in itertools.product(months, currencies, MERCHANT_CATEGORIES, EXCEPTION_REASONS)
+        ),
+        "min_country_category_purchases": min(
+            trade[cell] for cell in itertools.product(COUNTRY_WEIGHTS, MERCHANT_CATEGORIES)
+        ),
+        "min_category_flag_reason": min(
+            flag_mix[cell] for cell in itertools.product(MERCHANT_CATEGORIES, labels)
+        ),
+    }
+
+
+# Accepted range for each measured share: (field, value, low, high).
+BALANCE_BANDS = (
+    *(("flag_reason", label, .08, .40) for label, _ in FRAUD_REASONS.values()),
+    ("risk_tier", "medium", .13, .17), ("risk_tier", "high", .04, .06),
+    ("account_type", "merchant", .03, .05), ("account_type", "savings", .10, .20),
+    ("settlement_sla_days", "4", .10, .20), ("settlement_sla_days", "5", .03, .08),
+)
+
+
+def _balance_problems(balance: dict[str, Any]) -> list[str]:
+    problems = [
+        f"{field}:{value}" for field, value, low, high in BALANCE_BANDS
+        if not low <= balance[field].get(value, 0.0) <= high
+    ]
+    checks = {
+        "flags_on_transfers": balance["flags_on_transfers"] <= .30,
+        "second_reason_share": .02 <= balance["second_reason_share"] <= .05,
+        "delayed_refunds": .02 <= balance["delayed_refunds"] <= .04,
+        "empty_exception_months": balance["empty_exception_months"] == 0,
+        "min_country_category_purchases": balance["min_country_category_purchases"] >= 100,
+        "min_category_flag_reason": balance["min_category_flag_reason"] >= 10,
+    }
+    return problems + [name for name, passed in checks.items() if not passed]
 
 
 def realism_report(tables: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
@@ -986,6 +1253,7 @@ def realism_report(tables: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
         "dispute_rate": round(
             sum(row["status"] == "disputed" for row in tables["settlements"]) / len(eligible), 4
         ),
+        "balance": balance_report(tables),
         "scenarios": scenario_report(tables),
     }
 
@@ -1025,6 +1293,8 @@ def validate_generated_snapshot(tables: dict[str, list[dict[str, Any]]]) -> dict
             problems.append(key)
     if not report["dispute_rate"] < .009:
         problems.append("dispute_rate")
+
+    problems.extend(_balance_problems(report["balance"]))
 
     # Scenario closes must look like ordinary days hit by a cause, not batches.
     for item in _manifest()["scenarios"]:
@@ -1066,7 +1336,7 @@ def main() -> None:
     transactions = generate_transactions(customers, accounts, merchants)
     merchant_terms = generate_merchant_terms(merchants)
     settlements = generate_settlements(transactions, merchants, merchant_terms)
-    fraud_flags = generate_fraud_flags(transactions, accounts, merchants)
+    fraud_flags = generate_fraud_flags(transactions, customers, accounts, merchants)
     report = validate_generated_snapshot({
         "customers": customers, "accounts": accounts, "merchants": merchants,
         "merchant_terms": merchant_terms, "transactions": transactions,

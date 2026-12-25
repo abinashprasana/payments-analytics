@@ -1,0 +1,52 @@
+name: Dependency audit
+
+# Weekly, and separate from CI: a newly published advisory should raise a flag,
+# not block an unrelated release.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.2.0
+
+      - name: Workbench, development and PostgreSQL requirements
+        # Pillow comes with Streamlit and CVE-2026-137940 has no fixed release yet.
+        # It needs ImageMath run on a crafted TIFF; nothing here opens images.
+        # Remove the exception once Streamlit accepts a fixed Pillow.
+        run: >-
+          uvx --python 3.12 pip-audit
+          -r requirements-dev.txt -r requirements-postgres.txt -r requirements-eval.txt
+          --ignore-vuln CVE-2026-137940
+
+      - name: Locked MCP server environment
+        if: always()
+        run: |
+          uv export --project mcp_server --locked --no-emit-project --quiet > mcp-requirements.txt
+          uvx --python 3.12 pip-audit -r mcp-requirements.txt --require-hashes --disable-pip
+
+  site:
+    name: Site packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - run: npm audit --audit-level=high

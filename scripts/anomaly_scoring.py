@@ -27,12 +27,19 @@ FEATURE_COLUMNS: tuple[str, ...] = (
     "amount_delta_vs_merchant_avg",
 )
 RANDOM_STATE = 42
+# Attribution cost grows with every row explained, and nobody reads why an
+# ordinary payment is ordinary. All payments are scored; only the most unusual
+# ones, about the top 1%, carry an explanation.
+EXPLAINED_PAYMENTS = 5_000
 
 
 def score_exceptions(
     connection: duckdb.DuckDBPyConnection, *, as_of: dt.date
 ) -> pd.DataFrame:
-    """Fit an isolation forest over ``int_anomaly_features`` and attribute each score with SHAP."""
+    """Score every payment with an isolation forest and explain the top scores with SHAP.
+
+    The attribution columns are null outside the ``EXPLAINED_PAYMENTS`` highest scores.
+    """
 
     # Imported here, not at module scope: AnalyticsEngine imports this module, and
     # the Streamlit workbench imports AnalyticsEngine without ever scoring anything.
@@ -58,11 +65,27 @@ def score_exceptions(
     floor = outlier.min()
     span = outlier.max() - floor or 1.0
 
+    # Stable, so equal scores always resolve to the same payments.
+    explained = features.iloc[
+        (-outlier).argsort(kind="stable")[:EXPLAINED_PAYMENTS]
+    ].sort_index()
     attribution = pd.DataFrame(
-        shap.TreeExplainer(model).shap_values(features),
+        shap.TreeExplainer(model).shap_values(explained),
         columns=list(FEATURE_COLUMNS),
+        index=explained.index,
     )
     top_feature = attribution.abs().idxmax(axis=1)
+    contribution = pd.Series(
+        [attribution.at[row, column] for row, column in top_feature.items()],
+        index=explained.index,
+    )
+    shap_values = pd.Series(
+        [
+            json.dumps({name: float(value) for name, value in record.items()})
+            for record in attribution.round(4).to_dict("records")
+        ],
+        index=explained.index,
+    )
 
     return pd.DataFrame(
         {
@@ -71,14 +94,9 @@ def score_exceptions(
             "merchant_category": frame["merchant_category"],
             "transaction_date": frame["transaction_date"],
             "anomaly_score": (outlier - floor) / span,
-            "top_feature": top_feature,
-            "top_feature_contribution": [
-                attribution.at[row, column] for row, column in top_feature.items()
-            ],
-            "shap_values_json": [
-                json.dumps({name: float(value) for name, value in record.items()})
-                for record in attribution.round(4).to_dict("records")
-            ],
+            "top_feature": top_feature.reindex(frame.index),
+            "top_feature_contribution": contribution.reindex(frame.index),
+            "shap_values_json": shap_values.reindex(frame.index),
             "primary_reason": frame["primary_reason"],
             "is_match": frame["is_match"],
         }

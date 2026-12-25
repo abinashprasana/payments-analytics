@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "dataset": {
     "label": "Synthetic demo snapshot",
-    "version": "settlement-gap-v5.0.0",
+    "version": "settlement-gap-v6.0.0",
     "asOfDate": "2025-01-10",
     "window": {
       "firstTransactionDate": "2023-01-01",
@@ -11,8 +11,8 @@
     "recordCounts": {
       "sourceTables": 7,
       "transactions": 600000,
-      "eligiblePurchases": 456398,
-      "settlements": 475162
+      "eligiblePurchases": 449907,
+      "settlements": 468723
     }
   },
   "build": {
@@ -48,7 +48,7 @@
   ],
   "question": {
     "stakeholder": "Why do so many EUR purchases from the 2024-11-12 close still carry a fee-mismatch exception?",
-    "conciseAnswer": "By 2024-11-15, 310 of 326 EUR purchases from the 2024-11-12 close had settled for the right gross amount. 47 of them still carry fee-mismatch exceptions, most because the recorded fee kept the old schedule after the merchant's new contract began.",
+    "conciseAnswer": "By 2024-11-15, 311 of 326 EUR purchases from the 2024-11-12 close had settled for the right gross amount. 45 of them still carry fee-mismatch exceptions, most because the recorded fee kept the old schedule after the merchant's new contract began.",
     "operationalDecision": "Fix the cause once, for every merchant it reached. Anything left over goes through the exception queue in its usual order."
   },
   "metricDefinitions": [
@@ -195,8 +195,8 @@
       "kind": "late settlement",
       "date": "2024-10-10",
       "currency": "GBP",
-      "merchantCategory": "Entertainment",
-      "expectedSignal": "37 payments on this GBP close classify as late, most of them from the incident, spread across categories and led by Entertainment.",
+      "merchantCategory": "Travel",
+      "expectedSignal": "36 payments on this GBP close classify as late, most of them from the incident, spread across categories and led by Travel.",
       "disclosure": "Scripted incidents from data/scenarios.json, applied to generated traffic. None of them is a real incident."
     },
     {
@@ -205,8 +205,8 @@
       "kind": "fee mismatch",
       "date": "2024-11-12",
       "currency": "EUR",
-      "merchantCategory": "Retail",
-      "expectedSignal": "47 payments on this EUR close classify as fee mismatch, most of them from the incident, spread across categories and led by Retail.",
+      "merchantCategory": "Electronics",
+      "expectedSignal": "45 payments on this EUR close classify as fee mismatch, most of them from the incident, spread across categories and led by Electronics.",
       "disclosure": "Scripted incidents from data/scenarios.json, applied to generated traffic. None of them is a real incident."
     },
     {
@@ -216,7 +216,7 @@
       "date": "2024-12-03",
       "currency": "CAD",
       "merchantCategory": "Retail",
-      "expectedSignal": "46 payments on this CAD close classify as missing, most of them from the incident, spread across categories and led by Retail.",
+      "expectedSignal": "41 payments on this CAD close classify as missing, most of them from the incident, spread across categories and led by Retail.",
       "disclosure": "Scripted incidents from data/scenarios.json, applied to generated traffic. None of them is a real incident."
     }
   ],
@@ -229,7 +229,7 @@
       "queryId": "close_summary",
       "model": "mart_daily_close",
       "sql": "-- analytics_context.as_of_date = :investigation_as_of_date\nSELECT\n  close_date, currency, eligible_count, matched_count,\n  coverage_rate, overdue_minor_units, fee_delta_minor_units\nFROM mart_daily_close\nWHERE close_date = :scenario_date\n  AND currency = :currency\nORDER BY close_date, currency;",
-      "reading": "At the 2024-11-15 observation cut, the selected close was 310/326 matched. Coverage recovers, yet the exceptions stay in the final snapshot."
+      "reading": "At the 2024-11-15 observation cut, the selected close was 311/326 matched. Coverage recovers, yet the exceptions stay in the final snapshot."
     },
     {
       "id": "isolation",
@@ -238,7 +238,7 @@
       "queryId": "segment_isolation",
       "model": "mart_category_health",
       "sql": "SELECT\n  merchant_category, currency, eligible_count,\n  exception_count, exception_rate, primary_reason,\n  overdue_minor_units, fee_delta_minor_units\nFROM mart_category_health\nWHERE close_date = :scenario_date\n  AND currency = :currency\nORDER BY exception_count DESC, eligible_count DESC, merchant_category;",
-      "reading": "Retail carries 13 of the 47 fee mismatches, then Electronics (12), Entertainment (8), Healthcare (5). The fee mismatches reach 8 of 8 categories, so this is one cause reaching many merchants, and no category is at fault. 7 of 8 categories also carry everyday exceptions of other kinds."
+      "reading": "Electronics carries 14 of the 45 fee mismatches, then Retail (11), Utilities (6), Entertainment (4). The fee mismatches reach 7 of 8 categories, so this is one cause reaching many merchants, and no category is at fault. 8 of 8 categories also carry everyday exceptions of other kinds."
     },
     {
       "id": "classification",
@@ -247,7 +247,7 @@
       "queryId": "exception_queue",
       "model": "mart_exception_queue",
       "sql": "SELECT\n  payment_id, primary_reason, exception_reasons, currency,\n  gross_minor_units, expected_settlement_date, actual_settlement_date\nFROM mart_exception_queue\nWHERE CAST(transaction_date AS DATE) = :scenario_date\n  AND currency = :currency\nORDER BY priority_rank, gross_minor_units DESC, payment_id;",
-      "reading": "47 fee mismatches lead the close. The rest is the everyday mix any close carries: missing (2), currency mismatch (2), amount mismatch (4), late (8), disputed (2). Each payment keeps every flag that fired; the primary label only decides where it sits in the queue."
+      "reading": "45 fee mismatches lead the close. The rest is the everyday mix any close carries: missing (2), currency mismatch (2), amount mismatch (3), late (9), disputed (2). Each payment keeps every flag that fired; the primary label only decides where it sits in the queue."
     }
   ],
   "dailyClose": [
@@ -272,15 +272,15 @@
       "analysisAsOfDate": "2024-11-15",
       "currency": "EUR",
       "eligibleCount": 326,
-      "matchedCount": 310,
-      "coverageBps": 9509,
+      "matchedCount": 311,
+      "coverageBps": 9540,
       "overdueValue": {
         "currency": "EUR",
         "minorUnits": 0
       },
       "feeDelta": {
         "currency": "EUR",
-        "minorUnits": 2010
+        "minorUnits": 1584
       }
     },
     {
@@ -288,15 +288,15 @@
       "analysisAsOfDate": "2024-11-18",
       "currency": "EUR",
       "eligibleCount": 326,
-      "matchedCount": 311,
-      "coverageBps": 9540,
+      "matchedCount": 314,
+      "coverageBps": 9632,
       "overdueValue": {
         "currency": "EUR",
-        "minorUnits": 62126
+        "minorUnits": 79122
       },
       "feeDelta": {
         "currency": "EUR",
-        "minorUnits": 2010
+        "minorUnits": 1584
       }
     },
     {
@@ -304,15 +304,15 @@
       "analysisAsOfDate": "2025-01-10",
       "currency": "EUR",
       "eligibleCount": 326,
-      "matchedCount": 318,
-      "coverageBps": 9755,
+      "matchedCount": 319,
+      "coverageBps": 9785,
       "overdueValue": {
         "currency": "EUR",
-        "minorUnits": 62126
+        "minorUnits": 79122
       },
       "feeDelta": {
         "currency": "EUR",
-        "minorUnits": 2010
+        "minorUnits": 1584
       }
     }
   ],
@@ -320,57 +320,69 @@
     {
       "merchantCategory": "Retail",
       "currency": "EUR",
-      "eligibleCount": 47,
+      "eligibleCount": 60,
       "exceptionCount": 17,
-      "exceptionRateBps": 3617,
+      "exceptionRateBps": 2833,
       "primaryReason": "fee_mismatch",
       "overdueValue": {
         "currency": "EUR",
-        "minorUnits": 0
+        "minorUnits": 29403
       }
     },
     {
       "merchantCategory": "Electronics",
       "currency": "EUR",
-      "eligibleCount": 27,
-      "exceptionCount": 13,
-      "exceptionRateBps": 4815,
+      "eligibleCount": 30,
+      "exceptionCount": 15,
+      "exceptionRateBps": 5000,
       "primaryReason": "fee_mismatch",
       "overdueValue": {
         "currency": "EUR",
-        "minorUnits": 10714
+        "minorUnits": 14076
+      }
+    },
+    {
+      "merchantCategory": "Utilities",
+      "currency": "EUR",
+      "eligibleCount": 38,
+      "exceptionCount": 9,
+      "exceptionRateBps": 2368,
+      "primaryReason": "fee_mismatch",
+      "overdueValue": {
+        "currency": "EUR",
+        "minorUnits": 22008
+      }
+    },
+    {
+      "merchantCategory": "Travel",
+      "currency": "EUR",
+      "eligibleCount": 23,
+      "exceptionCount": 6,
+      "exceptionRateBps": 2609,
+      "primaryReason": "fee_mismatch",
+      "overdueValue": {
+        "currency": "EUR",
+        "minorUnits": 4308
       }
     },
     {
       "merchantCategory": "Entertainment",
       "currency": "EUR",
-      "eligibleCount": 46,
-      "exceptionCount": 10,
-      "exceptionRateBps": 2174,
+      "eligibleCount": 45,
+      "exceptionCount": 5,
+      "exceptionRateBps": 1111,
       "primaryReason": "fee_mismatch",
       "overdueValue": {
         "currency": "EUR",
-        "minorUnits": 276
-      }
-    },
-    {
-      "merchantCategory": "Food & Beverage",
-      "currency": "EUR",
-      "eligibleCount": 86,
-      "exceptionCount": 7,
-      "exceptionRateBps": 814,
-      "primaryReason": "missing",
-      "overdueValue": {
-        "currency": "EUR",
-        "minorUnits": 6205
+        "minorUnits": 3599
       }
     },
     {
       "merchantCategory": "Healthcare",
       "currency": "EUR",
-      "eligibleCount": 30,
-      "exceptionCount": 6,
-      "exceptionRateBps": 2000,
+      "eligibleCount": 36,
+      "exceptionCount": 4,
+      "exceptionRateBps": 1111,
       "primaryReason": "fee_mismatch",
       "overdueValue": {
         "currency": "EUR",
@@ -381,36 +393,24 @@
       "merchantCategory": "Services",
       "currency": "EUR",
       "eligibleCount": 30,
-      "exceptionCount": 6,
-      "exceptionRateBps": 2000,
-      "primaryReason": "late",
-      "overdueValue": {
-        "currency": "EUR",
-        "minorUnits": 21203
-      }
-    },
-    {
-      "merchantCategory": "Travel",
-      "currency": "EUR",
-      "eligibleCount": 27,
       "exceptionCount": 4,
-      "exceptionRateBps": 1481,
+      "exceptionRateBps": 1333,
       "primaryReason": "fee_mismatch",
       "overdueValue": {
         "currency": "EUR",
-        "minorUnits": 0
+        "minorUnits": 3920
       }
     },
     {
-      "merchantCategory": "Utilities",
+      "merchantCategory": "Food & Beverage",
       "currency": "EUR",
-      "eligibleCount": 33,
+      "eligibleCount": 64,
       "exceptionCount": 2,
-      "exceptionRateBps": 606,
-      "primaryReason": "fee_mismatch",
+      "exceptionRateBps": 312,
+      "primaryReason": "currency_mismatch",
       "overdueValue": {
         "currency": "EUR",
-        "minorUnits": 23728
+        "minorUnits": 1808
       }
     }
   ],
@@ -421,7 +421,7 @@
       "count": 2,
       "affectedValue": {
         "currency": "EUR",
-        "minorUnits": 1476
+        "minorUnits": 8360
       }
     },
     {
@@ -430,34 +430,34 @@
       "count": 2,
       "affectedValue": {
         "currency": "EUR",
-        "minorUnits": 14884
+        "minorUnits": 10522
       }
     },
     {
       "id": "amount_mismatch",
       "label": "Amount mismatch",
-      "count": 4,
+      "count": 3,
       "affectedValue": {
         "currency": "EUR",
-        "minorUnits": 20782
+        "minorUnits": 13060
       }
     },
     {
       "id": "fee_mismatch",
       "label": "Fee mismatch",
-      "count": 47,
+      "count": 45,
       "affectedValue": {
         "currency": "EUR",
-        "minorUnits": 491200
+        "minorUnits": 395021
       }
     },
     {
       "id": "late",
       "label": "Late",
-      "count": 8,
+      "count": 9,
       "affectedValue": {
         "currency": "EUR",
-        "minorUnits": 60650
+        "minorUnits": 70762
       }
     },
     {
@@ -466,7 +466,7 @@
       "count": 2,
       "affectedValue": {
         "currency": "EUR",
-        "minorUnits": 18793
+        "minorUnits": 28091
       }
     }
   ],
@@ -479,15 +479,15 @@
     "disputed"
   ],
   "trace": {
-    "paymentId": "536062",
+    "paymentId": "536087",
     "scenarioId": "stale_electronics_eur_fee",
     "transactionDate": "2024-11-12",
-    "merchantCategory": "Electronics",
+    "merchantCategory": "Retail",
     "currency": "EUR",
     "status": "completed",
     "gross": {
       "currency": "EUR",
-      "minorUnits": 63736
+      "minorUnits": 28259
     },
     "applicableTerm": {
       "validFrom": "2024-10-01",
@@ -497,28 +497,28 @@
     },
     "expectedFee": {
       "currency": "EUR",
-      "minorUnits": 701
+      "minorUnits": 311
     },
     "recordedFee": {
       "currency": "EUR",
-      "minorUnits": 956
+      "minorUnits": 424
     },
     "expectedSettlementDate": "2024-11-15",
-    "recordedSettlementDate": "2024-11-13",
+    "recordedSettlementDate": "2024-11-15",
     "flags": [
       "fee_mismatch"
     ],
     "primaryLabel": "fee_mismatch",
-    "whyFlagged": "The recorded fee was EUR 9.56. The contract in force that day sets 110 bps, an expected fee of EUR 7.01. Amount and currency still match. Fee mismatch is the only flag.",
+    "whyFlagged": "The recorded fee was EUR 4.24. The contract in force that day sets 110 bps, an expected fee of EUR 3.11. Amount and currency still match. Fee mismatch is the only flag.",
     "queryId": "payment_trace",
     "model": "mart_payment_trace"
   },
   "ask": {
-    "question": "Why was payment 536062 flagged?",
+    "question": "Why was payment 536087 flagged?",
     "call": {
       "tool": "trace_payment",
       "arguments": {
-        "payment_id": 536062
+        "payment_id": 536087
       }
     },
     "result": {
@@ -530,9 +530,9 @@
       ],
       "days_overdue": 0,
       "settlement_status": "settled",
-      "fee_delta_minor_units": 255
+      "fee_delta_minor_units": 113
     },
-    "answer": "Payment 536062 is a EUR 637.36 Electronics purchase from the 2024-11-12 close. The settlement arrived on 2024-11-13, but the recorded fee was EUR 9.56 against EUR 7.01 under the 110 bps term, a EUR 2.55 difference, so fee_mismatch fired. No other rule applies.",
+    "answer": "Payment 536087 is a EUR 282.59 Retail purchase from the 2024-11-12 close. The settlement arrived on 2024-11-15, but the recorded fee was EUR 4.24 against EUR 3.11 under the 110 bps term, a EUR 1.13 difference, so fee_mismatch fired. No other rule applies.",
     "tools": [
       {
         "name": "list_queries",
@@ -550,20 +550,21 @@
   },
   "evaluation": {
     "model": "openai/gpt-oss-120b",
+    "datasetVersion": "settlement-gap-v5.0.0",
     "toolPath": {
       "correct": 12,
       "total": 15
     },
     "ownSql": {
-      "correct": 1,
-      "total": 31
+      "correct": 0,
+      "total": 15
     }
   },
   "recommendation": {
-    "finding": "47 EUR payments on the 2024-11-12 close carry fee-mismatch exceptions, across 8 categories. Most belong to merchants repriced on 1 Oct whose new rate never reached the processor's fee table, and the rest are everyday cross-border fee pass-throughs. Amounts and currency still agree.",
+    "finding": "45 EUR payments on the 2024-11-12 close carry fee-mismatch exceptions, across 7 categories. Most belong to merchants repriced on 1 Oct whose new rate never reached the processor's fee table, and the rest are everyday cross-border fee pass-throughs. Amounts and currency still agree.",
     "action": "Update the processor's fee table, recompute the fee on every repriced merchant's payments since the repricing, and export the filtered evidence for operations.",
     "owner": "Settlement operations",
-    "successMetricId": "settlement_coverage"
+    "successMetricId": "fee_delta"
   },
   "validation": {
     "explainModel": "mart_exception_queue",
@@ -587,14 +588,7 @@
         "checkId": "anomaly_features_complete",
         "label": "Every reconciled payment has scoring features",
         "status": "pass",
-        "checkedRows": 456398,
-        "detail": "No failing rows."
-      },
-      {
-        "checkId": "benford_digit_coverage",
-        "label": "Every currency screens all nine leading digits",
-        "status": "pass",
-        "checkedRows": 36,
+        "checkedRows": 449907,
         "detail": "No failing rows."
       },
       {
@@ -605,31 +599,38 @@
         "detail": "No failing rows."
       },
       {
-        "checkId": "daily_currency_grain",
-        "label": "Daily-close rows remain unique inside one currency partition",
-        "status": "pass",
-        "checkedRows": 2924,
-        "detail": "No failing rows."
-      },
-      {
         "checkId": "effective_term_join",
         "label": "Every eligible purchase selects exactly one term",
         "status": "pass",
-        "checkedRows": 456398,
+        "checkedRows": 449907,
         "detail": "No failing rows."
       },
       {
         "checkId": "eligible_purchase_unique",
         "label": "Eligible purchases are unique at payment grain",
         "status": "pass",
-        "checkedRows": 456398,
+        "checkedRows": 449907,
+        "detail": "No failing rows."
+      },
+      {
+        "checkId": "exception_mix_coverage",
+        "label": "Every currency, category and exception reason appears each month",
+        "status": "pass",
+        "checkedRows": 4608,
+        "detail": "No failing rows."
+      },
+      {
+        "checkId": "fraud_reason_coverage",
+        "label": "Every review reason holds at least 5% of review flags",
+        "status": "pass",
+        "checkedRows": 5,
         "detail": "No failing rows."
       },
       {
         "checkId": "matched_monetary_identity",
         "label": "Matched payments satisfy currency and gross identity",
         "status": "pass",
-        "checkedRows": 442316,
+        "checkedRows": 436011,
         "detail": "No failing rows."
       },
       {
@@ -650,7 +651,7 @@
         "checkId": "reconciliation_unique",
         "label": "Reconciliation remains unique at payment grain",
         "status": "pass",
-        "checkedRows": 456398,
+        "checkedRows": 449907,
         "detail": "No failing rows."
       },
       {

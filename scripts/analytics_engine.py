@@ -113,6 +113,10 @@ class AnalyticsEngine:
             [self._date(self._manifest["asOfDate"], "asOfDate")],
         )
         self._execute_models()
+        # Everything is in memory now. Nothing served from here needs files or the
+        # network, so both are closed off and the settings locked.
+        self.connection.execute("SET enable_external_access = false")
+        self.connection.execute("SET lock_configuration = true")
         detected_sha = build_sha or os.getenv("BUILD_SHA") or os.getenv("GITHUB_SHA")
         if not detected_sha:
             try:
@@ -229,9 +233,24 @@ class AnalyticsEngine:
                     f"Scenario {clean['scenario']} closes on {close_date.isoformat()}; "
                     "the requested date range excludes it"
                 )
+        as_of = clean.get("as_of_date")
+        if as_of:
+            snapshot = self._date(self._manifest["asOfDate"], "asOfDate")
+            if as_of > snapshot:
+                # Nothing is recorded after the snapshot, so a later date would
+                # only age payments that may well have settled since.
+                raise ValueError(
+                    f"as_of_date {as_of.isoformat()} is after the snapshot, "
+                    f"which ends on {snapshot.isoformat()}"
+                )
+            if scenario and as_of < close_date:
+                raise ValueError(
+                    f"Scenario {clean['scenario']} closes on {close_date.isoformat()}; "
+                    f"as_of_date {as_of.isoformat()} is before any of its payments"
+                )
         if "payment_id" in clean:
             text = str(clean["payment_id"]).strip()
-            if not text.isdigit() or int(text) <= 0:
+            if not (text.isascii() and text.isdecimal()) or int(text) <= 0:
                 raise ValueError("payment_id must be a positive integer")
             clean["payment_id"] = int(text)
         return clean
@@ -464,10 +483,31 @@ WITH checks AS (
     FROM int_settlement_reconciliation
     WHERE is_match
     UNION ALL
-    SELECT 'daily_currency_grain',
-        'Daily-close rows remain unique inside one currency partition',
-        COUNT(*), COUNT(*) - COUNT(DISTINCT CAST(close_date AS VARCHAR) || '|' || currency)
-    FROM mart_daily_close
+    SELECT 'exception_mix_coverage',
+        'Every currency, category and exception reason appears each month',
+        COUNT(*), COUNT(*) - COUNT(observed.primary_reason)
+    FROM (
+        SELECT cells.*, reasons.primary_reason AS reason
+        FROM (
+            SELECT DISTINCT transaction_currency, merchant_category,
+                EXTRACT(year FROM close_date) AS close_year,
+                EXTRACT(month FROM close_date) AS close_month
+            FROM int_settlement_reconciliation
+        ) AS cells
+        CROSS JOIN (VALUES ('missing'), ('currency_mismatch'), ('amount_mismatch'),
+            ('fee_mismatch'), ('late'), ('disputed')) AS reasons(primary_reason)
+    ) AS expected
+    LEFT JOIN (
+        SELECT DISTINCT transaction_currency, merchant_category,
+            EXTRACT(year FROM close_date) AS close_year,
+            EXTRACT(month FROM close_date) AS close_month, primary_reason
+        FROM int_settlement_reconciliation
+    ) AS observed
+        ON observed.transaction_currency = expected.transaction_currency
+        AND observed.merchant_category = expected.merchant_category
+        AND observed.close_year = expected.close_year
+        AND observed.close_month = expected.close_month
+        AND observed.primary_reason = expected.reason
     UNION ALL
     SELECT 'anomaly_features_complete',
         'Every reconciled payment has scoring features',
@@ -479,11 +519,18 @@ WITH checks AS (
         COUNT(*), COUNT(*) - (SELECT COUNT(*) FROM mart_quality_screens)
     FROM mart_daily_close
     UNION ALL
-    SELECT 'benford_digit_coverage',
-        'Every currency screens all nine leading digits',
-        COUNT(*),
-        COUNT(*) - (SELECT COUNT(DISTINCT currency) * 9 FROM mart_benford_conformity)
-    FROM mart_benford_conformity
+    SELECT 'fraud_reason_coverage',
+        'Every review reason holds at least 5% of review flags',
+        COUNT(*), SUM(CASE WHEN flags * 20 >= total_flags THEN 0 ELSE 1 END)
+    FROM (
+        SELECT reasons.flag_reason, COUNT(f.flag_id) AS flags,
+            (SELECT COUNT(*) FROM stg_fraud_flags) AS total_flags
+        FROM (VALUES ('Suspicious Amount Spike'), ('High Risk Country Match'),
+            ('Velocity Limit Exceeded'), ('Mismatched Billing Details'),
+            ('Card-Not-Present Anomaly')) AS reasons(flag_reason)
+        LEFT JOIN stg_fraud_flags AS f ON f.flag_reason = reasons.flag_reason
+        GROUP BY reasons.flag_reason
+    ) AS reason_counts
 )
 SELECT
     check_id,
@@ -518,16 +565,9 @@ ORDER BY check_id
             "benford_conformity": lambda _: self._benford_conformity(),
         }
         with self._query_lock:
-            if query_id in {
-                "close_summary",
-                "segment_isolation",
-                "exception_queue",
-                "payment_trace",
-                "exception_scoring",
-            }:
-                self._set_as_of(self._as_of(clean))
-            elif query_id == "quality_results":
-                self._set_as_of(self._date(self._manifest["asOfDate"], "asOfDate"))
+            # The models read one shared as-of row, so every query sets it. A query
+            # that skipped this would inherit the previous caller's date.
+            self._set_as_of(self._as_of(clean))
             return dispatch[query_id](clean).copy()
 
 

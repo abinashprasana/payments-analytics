@@ -59,14 +59,14 @@ class ExecutionTests(unittest.TestCase):
         with self.assertRaises(duckdb.Error):
             self.connection.execute("SET enable_external_access = true")
         count = freeform_sql.execute(self.connection, "SELECT COUNT(*) FROM settlements")
-        self.assertEqual(count["rows"], [(475_162,)])
+        self.assertEqual(count["rows"], [(468_723,)])
 
     def test_answer_matching_handles_units_and_scope(self) -> None:
         sql = ("SELECT COUNT(*) AS eligible, 0 AS exceptions FROM transactions "
                "WHERE transaction_type = 'purchase' AND status = 'completed' "
                "AND CAST(transaction_date AS DATE) = DATE '2024-09-17' AND currency = 'EUR'")
         result = freeform_sql.execute(self.connection, sql)
-        record = {"expected_answer": {"eligible_count": 281}}
+        record = {"expected_answer": {"eligible_count": 255}}
         self.assertTrue(freeform_sql.score(record, sql, result)["answer_found"])
         self.assertTrue(freeform_sql.answer_found(
             {"overdue_minor_units": 391926, "currency": "CAD"}, [("CAD", 3919.26)]))

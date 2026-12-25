@@ -81,7 +81,7 @@ SELECT
     currency_mismatch_minor_units, amount_mismatch_count,
     amount_mismatch_minor_units, fee_mismatch_count,
     fee_mismatch_minor_units, late_count, late_minor_units,
-    disputed_count, disputed_minor_units, sla_breach_count
+    disputed_count, disputed_minor_units, sla_breach_count, awaiting_count
 FROM mart_daily_close
 ORDER BY close_date, currency
 """

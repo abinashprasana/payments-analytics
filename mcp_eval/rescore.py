@@ -26,6 +26,9 @@ def main(argv: list[str] | None = None) -> int:
     output = json.loads(args.results.read_text(encoding="utf-8"))
     meta = output["meta"]
     suite = meta["suite"]
+    if meta.get("dataset") != golden.dataset_version():
+        # The golden answers move with the data, so older trials cannot be judged by them.
+        parser.error(f"run was measured on {meta.get('dataset')}, golden set is {golden.dataset_version()}")
     if suite.startswith("freeform_"):
         return _rescore_freeform(args, output)
     records = golden.load() if suite == "questions" else refusals.load(refusals.REFUSALS_PATH)
@@ -84,6 +87,7 @@ def _rescore_freeform(args: argparse.Namespace, output: dict) -> int:
     output.update(
         reviewed=freeform_sql.summarize(scored, records, reviewed_only=True),
         draft=freeform_sql.summarize(scored, records, reviewed_only=False),
+        trials=freeform_sql.outcomes(scored),
     )
     args.results.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
     print(f"Re-scored {len(scored)} free-form trials into {args.results}")

@@ -10,7 +10,7 @@ import uvicorn
 from mcp import Client
 
 from settlement_gap_mcp import server
-from settlement_gap_mcp.http import RateLimit, create_app
+from settlement_gap_mcp.http import RateLimit, client_id, create_app
 
 
 def _free_port() -> int:
@@ -50,7 +50,7 @@ def test_healthz(base_url):
 def test_trace_over_http_is_audited_with_hashed_client(base_url, audit_log):
     async def go():
         async with Client(base_url + "/mcp") as client:
-            return await client.call_tool("trace_payment", {"payment_id": 560942})
+            return await client.call_tool("trace_payment", {"payment_id": 562175})
 
     result = anyio.run(go)
     assert result.structured_content["primary_reason"] == "missing"
@@ -86,6 +86,44 @@ def test_rate_limit_bucket():
     limiter = RateLimit(app=None, per_minute=3)
     assert [limiter.allow("a") for _ in range(4)] == [True, True, True, False]
     assert limiter.allow("b")
+
+
+def test_flood_of_new_clients_does_not_reset_an_active_one(monkeypatch):
+    monkeypatch.setattr(RateLimit, "MAX_CLIENTS", 50)
+    limiter = RateLimit(app=None, per_minute=3)
+    for _ in range(3):
+        assert limiter.allow("noisy")
+    for index in range(500):
+        limiter.allow(f"flood-{index}")
+        if index % 20 == 0:
+            assert not limiter.allow("noisy")
+    assert len(limiter.buckets) <= 50
+
+
+def _scope(socket_address, **headers):
+    return {
+        "client": (socket_address, 1234),
+        "headers": [(k.replace("_", "-").encode(), v.encode()) for k, v in headers.items()],
+    }
+
+
+def test_client_is_read_from_cloudflare_only_on_render(monkeypatch):
+    forged = _scope("10.0.0.7", x_forwarded_for="6.6.6.6, 10.0.0.7", cf_connecting_ip="81.2.69.142")
+    monkeypatch.delenv("RENDER", raising=False)
+    assert client_id(forged) == "10.0.0.7"
+    monkeypatch.setenv("RENDER", "true")
+    assert client_id(forged) == "81.2.69.142"
+    # Two callers behind the same Render proxy stay apart.
+    assert client_id(_scope("10.0.0.7", cf_connecting_ip="81.2.69.160")) != client_id(forged)
+
+
+def test_ipv6_callers_share_their_64_bit_prefix(monkeypatch):
+    monkeypatch.setenv("RENDER", "true")
+    first, second, other = (
+        client_id(_scope("10.0.0.7", cf_connecting_ip=address))
+        for address in ("2001:db8::1", "2001:db8::ffff:2", "2001:db8:0:1::1")
+    )
+    assert first == second != other
 
 
 def test_stdout_sink_for_hosted_mode(monkeypatch, capsys, tmp_path):

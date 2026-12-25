@@ -36,13 +36,13 @@ The precedence does not suppress secondary reasons.
 | --- | --- | --- |
 | `int_expected_settlements` | one eligible purchase | Joins each payment to its effective merchant term and derives expected fee, expected net, due date, and scenario membership. |
 | `int_settlement_reconciliation` | one eligible purchase | Adds settlement evidence, money deltas, all exception flags, and the stable primary label. |
-| `mart_daily_close` | transaction date × currency | Currency-specific payment count, settlement coverage, overdue value, fee delta, and exception composition. |
+| `mart_daily_close` | transaction date × currency | Currency-specific payment count, settlement coverage, overdue value, fee delta, and exception composition, plus `awaiting_count` for payments that are unsettled but not yet due. |
 | `mart_exception_queue` | one exceptional payment | Operational queue with all reasons and stable priority. |
 | `mart_merchant_health` | merchant × transaction date × currency | Merchant-level close and exception health without cross-currency totals. |
 | `mart_payment_trace` | one eligible payment | Auditable transaction, applicable term, settlement evidence, derived values, flags, and SQL lineage fields. |
 | `mart_category_health` | merchant category × transaction date × currency | Supporting authored-investigation mart for segment isolation. Its `primary_reason` is the most frequent reason in the category, ties broken by queue precedence. |
-| `int_anomaly_features` | one eligible purchase | Settlement-delay, fee, and amount deltas beside each merchant's rolling prior average, so a payment can be read against its own history instead of a fixed threshold. |
-| `mart_quality_screens` | close date × currency | Daily exception rate with its trailing six-day mean, standard deviation, z-score, and three-sigma upper control limit. |
+| `int_anomaly_features` | one eligible purchase | Settlement-delay, fee, and amount deltas beside the merchant's own history in the same currency. The history holds only settlements that had already arrived when the payment was made, so no feature uses later information. Amount deltas are null when the settlement came in another currency. |
+| `mart_quality_screens` | close date × currency | A p-chart: the daily exception rate against the pooled rate of up to 120 earlier closes, with binomial three-sigma limits. The first 28 closes only build the baseline. The window was chosen after seeing the scripted incidents, so catching all three is a design check and not a measured detection rate. |
 | `mart_benford_conformity` | currency × leading digit | Observed first-digit frequencies against Newcomb-Benford expectations, with a chi-square statistic and mean absolute deviation for each currency. |
 
 Staging models validate and type source columns before the intermediate models run.
@@ -60,11 +60,11 @@ Staging models validate and type source columns before the intermediate models r
 | `payment_trace` | `scenario`, `payment_id`; optional `as_of_date` | One payment's transaction, term, settlement, expected-versus-recorded money, and rule lineage. |
 | `catalog_metrics` | none | These metric definitions and model grains in machine-readable form. |
 | `quality_results` | none | Source and mart checks with pass/fail status and observed values at the manifest as-of date. |
-| `exception_scoring` | none; optional `as_of_date` | Isolation-forest anomaly score and SHAP attribution for every eligible payment. |
+| `exception_scoring` | none; optional `as_of_date` | Isolation-forest anomaly score for every eligible payment, with SHAP attribution on the 5,000 highest scores. |
 | `exception_rate_screen` | none | Each daily close read against its own trailing control limit. |
 | `benford_conformity` | none | First-digit conformity for each payment currency. |
 
-Dates use ISO `YYYY-MM-DD`, currencies are restricted to `EUR`, `GBP`, `AUD`, and `CAD`, and malformed parameters or unknown scenarios are rejected by the engine. A scenario fixes one close date and one currency, so a `currency` or date range that excludes that close is rejected with an error instead of returning an empty result. A valid but absent payment ID returns an empty trace. The Streamlit navigation layer recovers from invalid or absent public deep links by returning to a valid payment or to the normal scenario and `close` view.
+Dates use ISO `YYYY-MM-DD`, currencies are restricted to `EUR`, `GBP`, `AUD`, and `CAD`, and malformed parameters or unknown scenarios are rejected by the engine. A scenario fixes one close date and one currency, so a `currency` or date range that excludes that close is rejected with an error instead of returning an empty result. An `as_of_date` after the snapshot, or before the scenario's close, is rejected too: nothing is recorded past the snapshot, so a later date would only age payments. A valid but absent payment ID returns an empty trace. The Streamlit navigation layer recovers from invalid or absent public deep links by returning to a valid payment or to the normal scenario and `close` view.
 
 ## Interpretation guardrails
 

@@ -12,6 +12,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,10 @@ import pandas as pd
 try:
     from scripts.analytics_engine import AnalyticsEngine, SOURCE_TABLES
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
-    from analytics_engine import AnalyticsEngine, SOURCE_TABLES
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scripts.analytics_engine import AnalyticsEngine, SOURCE_TABLES
+
+from mcp_eval.metrics import paired_accuracy  # noqa: E402
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -42,9 +46,12 @@ PRIMARY_PRECEDENCE = (
 # regardless of which scenario was selected, so switching scenarios produced
 # copy that named the wrong currency, category and outcome. Keyed by
 # expectedSignal.primaryReason from data/scenarios.json.
+# "success_metric" is the metric that moves with that incident. Settlement
+# coverage ignores fees and deadlines, so it stayed flat through both.
 REASON_NARRATIVE = {
     "late": {
         "count_field": "late_count",
+        "success_metric": "overdue_value",
         "reason_noun": "late-settlement",
         "reason_label": "late payments",
         "outcome": (
@@ -63,6 +70,7 @@ REASON_NARRATIVE = {
     },
     "fee_mismatch": {
         "count_field": "fee_mismatch_count",
+        "success_metric": "fee_delta",
         "reason_noun": "fee-mismatch",
         "reason_label": "fee mismatches",
         "outcome": (
@@ -83,6 +91,7 @@ REASON_NARRATIVE = {
     },
     "missing": {
         "count_field": "missing_count",
+        "success_metric": "overdue_value",
         "reason_noun": "missing-settlement",
         "reason_label": "missing settlements",
         "outcome": (
@@ -341,8 +350,9 @@ def _ask_payload(record: dict[str, Any], scenario_id: str) -> dict[str, Any]:
 def _evaluation_payload() -> dict[str, Any] | None:
     """Headline of the latest live MCP evaluation, read from its committed results.
 
-    The tool path and the free-form SQL path answer the same golden questions,
-    so the two accuracies are directly comparable. Dry runs are never results.
+    Only questions both paths answered are counted, because each run stopped at a
+    different point. ``datasetVersion`` is the snapshot the run was measured on,
+    which can be older than the payload's own. Dry runs are never results.
     """
     results = PROJECT_ROOT / "mcp_eval" / "results"
     questions = sorted(results.glob("questions_*.json"))
@@ -351,10 +361,13 @@ def _evaluation_payload() -> dict[str, Any] | None:
         return None
     tool = json.loads(questions[-1].read_text(encoding="utf-8"))
     sql = json.loads(freeform[-1].read_text(encoding="utf-8"))
-    tool_path = tool["draft"]["overall"]["end_to_end"]
-    sql_path = sql["draft"]["answer_accuracy"]
+    if tool["meta"]["dataset"] != sql["meta"]["dataset"]:
+        return None
+    paired = paired_accuracy(tool, sql)
+    tool_path, sql_path = paired["tool_path"], paired["own_sql"]
     return {
         "model": tool["meta"]["model"],
+        "datasetVersion": tool["meta"]["dataset"],
         "toolPath": {"correct": tool_path["successes"], "total": tool_path["total"]},
         "ownSql": {"correct": sql_path["successes"], "total": sql_path["total"]},
     }
@@ -678,7 +691,7 @@ def build_payload(*, build_sha: str = "development") -> dict[str, Any]:
                 ),
                 "action": narrative["action"],
                 "owner": "Settlement operations",
-                "successMetricId": "settlement_coverage",
+                "successMetricId": narrative["success_metric"],
             },
             "validation": {
                 "explainModel": "mart_exception_queue",

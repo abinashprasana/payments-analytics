@@ -7,8 +7,10 @@ token bucket. Audit lines go to stdout, which the host's log stream keeps.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import time
+from collections import OrderedDict
 
 import uvicorn
 from mcp.server.transport_security import TransportSecuritySettings
@@ -37,35 +39,51 @@ async def healthz(_: Request) -> JSONResponse:
 
 
 def client_id(scope) -> str:
-    # Behind one trusted proxy (Render), the rightmost X-Forwarded-For entry is
-    # the address the proxy saw; anything to its left is caller-supplied.
-    for name, value in scope.get("headers", []):
-        if name == b"x-forwarded-for":
-            return value.decode("latin-1").split(",")[-1].strip()
-    client = scope.get("client")
-    return client[0] if client else "unknown"
+    """The caller's address, as reported by something the caller cannot forge.
+
+    Render puts Cloudflare in front of every service. Cloudflare sets
+    CF-Connecting-IP itself and rejects requests that arrive with one. The last
+    X-Forwarded-For entry there is Render's own proxy, so keying on it would put
+    every caller in one bucket. Anywhere else, headers are the caller's to write
+    and only the socket address counts.
+    """
+    address = (scope.get("client") or ("unknown",))[0]
+    if os.getenv("RENDER"):
+        for name, value in scope.get("headers", []):
+            if name == b"cf-connecting-ip":
+                address = value.decode("latin-1").strip()
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if parsed.version == 6 and parsed.ipv4_mapped is None:
+        # One IPv6 customer usually holds a whole /64 and can rotate through it.
+        return str(ipaddress.ip_network((parsed, 64), strict=False))
+    return address
 
 
 class RateLimit:
     """Token bucket per client: RATE_PER_MINUTE requests, refilled continuously."""
 
+    MAX_CLIENTS = 10_000
+
     def __init__(self, app, per_minute: int = RATE_PER_MINUTE) -> None:
         self.app = app
         self.capacity = float(per_minute)
         self.refill = per_minute / 60.0
-        self.buckets: dict[str, tuple[float, float]] = {}
+        # Least recently seen first. A full table drops only idle clients, so a
+        # flood of new addresses cannot reset the limit of a client still calling.
+        self.buckets: OrderedDict[str, tuple[float, float]] = OrderedDict()
 
     def allow(self, key: str) -> bool:
         now = time.monotonic()
-        tokens, last = self.buckets.get(key, (self.capacity, now))
+        tokens, last = self.buckets.pop(key, (self.capacity, now))
         tokens = min(self.capacity, tokens + (now - last) * self.refill)
-        if len(self.buckets) > 10_000:
-            self.buckets.clear()
-        if tokens < 1:
-            self.buckets[key] = (tokens, now)
-            return False
-        self.buckets[key] = (tokens - 1, now)
-        return True
+        allowed = tokens >= 1
+        self.buckets[key] = (tokens - 1 if allowed else tokens, now)
+        if len(self.buckets) > self.MAX_CLIENTS:
+            self.buckets.popitem(last=False)
+        return allowed
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http" or scope["path"] == "/healthz":

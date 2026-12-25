@@ -164,10 +164,12 @@ export interface AskEvidence {
   tools: { name: string; purpose: string }[];
 }
 
-/** Headline of the live MCP evaluation: the same golden questions answered
- *  through the registry tools and as free-form SQL against the raw tables. */
+/** Headline of the live MCP evaluation, counted only on golden questions that
+ *  were answered both through the registry tools and as free-form SQL against
+ *  the raw tables. `datasetVersion` is the snapshot that run was measured on. */
 export interface EvaluationSummary {
   model: string;
+  datasetVersion: string;
   toolPath: { correct: number; total: number };
   ownSql: { correct: number; total: number };
 }

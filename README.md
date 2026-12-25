@@ -52,20 +52,20 @@ The dataset is entirely synthetic, generated with Python and Faker, and none of 
 | Accounts | 36,000 |
 | Merchants | 2,500, across 8 categories |
 | Transactions | 600,000 |
-| Eligible purchases (completed, merchant-attributed) | 456,398 |
-| Settlement records | 475,162 |
+| Eligible purchases (completed, merchant-attributed) | 449,907 |
+| Settlement records | 468,723 |
 | Currencies | EUR, GBP, AUD, CAD, never summed across each other |
 | Transaction date range | 2023-01-01 to 2024-12-31 |
-| Dataset build | `settlement-gap-v5.0.0`, generated with a fixed seed |
+| Dataset build | `settlement-gap-v6.0.0`, generated with a fixed seed |
 
 Four scenarios are recorded in [`data/scenarios.json`](data/scenarios.json). Three of them are incidents with a cause, applied to the merchants that cause reaches, in traffic that was generated first:
 
-- **Settlement partner outage / GBP** (close 2024-10-10, 176 payments): a GBP settlement partner stops for three days and its merchants' payments settle three days late. 37 late on the close, across 7 categories, led by Entertainment.
-- **Stale fee schedule / EUR** (close 2024-11-12, 326 payments): merchants in a 1 Oct repricing keep being charged the old fee until 19 Nov. 47 fee mismatches on the close, across all 8 categories, led by Retail.
-- **Lost settlement file / CAD** (close 2024-12-03, 223 payments): one acquirer's settlement file never arrives. 46 missing on the close, across 6 categories, led by Retail.
-- **Normal daily close / EUR** (2024-09-17, 281 payments): no incident. It still carries 23 everyday exceptions, spread over all six reasons and all eight categories.
+- **Settlement partner outage / GBP** (close 2024-10-10, 199 payments): a GBP settlement partner stops for three days and its merchants' payments settle three days late. 36 late on the close, led by Travel.
+- **Stale fee schedule / EUR** (close 2024-11-12, 326 payments): merchants in a 1 Oct repricing keep being charged the old fee until 19 Nov. 45 fee mismatches on the close, across 7 categories, led by Electronics.
+- **Lost settlement file / CAD** (close 2024-12-03, 232 payments): one acquirer's settlement file never arrives. 41 missing on the close, led by Retail.
+- **Normal daily close / EUR** (2024-09-17, 255 payments): no incident. It still carries 20 everyday exceptions, spread over all six reasons and all eight categories.
 
-No payment is moved or invented for a scenario, so each close has an ordinary day's volume and category mix. Every close also carries the everyday mix of exceptions, so an incident stands out against a normal day rather than against zero. On the fee close that mix is 8 late, 4 amount mismatches, 2 missing, 2 currency mismatches and 2 disputed payments beside the 47 fee mismatches. The site walks through the fee incident; the workbench can open all four.
+No payment is moved or invented for a scenario, so each close has an ordinary day's volume and category mix. Every close also carries the everyday mix of exceptions, so an incident stands out against a normal day rather than against zero. On the fee close that mix is 9 late, 3 amount mismatches, 2 missing, 2 currency mismatches and 2 disputed payments beside the 45 fee mismatches. The site walks through the fee incident; the workbench can open all four.
 
 ### How the synthetic data was made realistic
 
@@ -73,34 +73,55 @@ The old generator drew every value from a flat random range, and it showed: an a
 
 | What the audit counted | Old version | New version |
 |---|---|---|
-| Transactions per year | 0.3% / 6% / 94% over 2022 to 2024 | 42% / 58% over 2023 and 2024 |
-| Share of all transactions in December 2024 | 36% | 7.0% |
-| Purchase first digits against Benford's law (mean absolute deviation) | digits 1 to 4 at about 22% each, 5 to 9 at about 2%: fails | 0.0019 to 0.0024 in every currency: close conformity |
-| Share of purchases by category | set by chance | Food & Beverage 27%, Entertainment 16%, Retail 15%, Travel 9%, Services 9%, Electronics 8%, Healthcare 8%, Utilities 8% |
-| Median purchase by category | about 2,490 in every category | 17 (Entertainment) up to 109 (Electronics) |
-| Share of purchases at the top tenth of merchants | 12% | 61% |
+| Transactions per year | 0.3% / 6% / 94% over 2022 to 2024 | 43% / 57% over 2023 and 2024 |
+| Share of all transactions in December 2024 | 36% | 6.9% |
+| Purchase first digits against Benford's law (mean absolute deviation) | digits 1 to 4 at about 22% each, 5 to 9 at about 2%: fails | 0.0015 to 0.0021 in every currency: close conformity |
+| Share of purchases by category | set by chance | Food & Beverage 20%, Entertainment 15%, Retail 15%, and about 10% each for Travel, Services, Electronics, Healthcare and Utilities |
+| Median purchase by category | about 2,490 in every category | 17 (Entertainment) up to 107 (Electronics) |
+| Share of purchases at the top tenth of merchants | 12% | 64% |
 | Refunds with no earlier purchase behind them | 3,891 of 3,919 | 0 of 22,500: every refund links to the purchase it reverses |
 | Settlements dated on a weekend, when banks don't pay out | 16,589 | 0: on-time settlements run on business days (only a delayed payout can land later) |
 | Settlements stamped with the payment's own time instead of a batch time | 61,124 of 61,124 | 0: every settlement lands in the processor's 02:00 nightly batch |
-| Fraud flags | the 2,500 largest transfers | risk scored: 0.6% of low-risk merchant payments, 5.8% of high-risk |
+| Fraud flags | the 2,500 largest transfers | five review rules, each 10% to 35% of flags; 3.0% of low-risk merchant payments, 12.0% of high-risk |
 | Transactions dated before the account opened or after it closed | 4,238 | 0: all 600,000 happen while their account is open |
 | Payments on the walkthrough's EUR close | 96 | 326 |
 | Exception reasons present on the fee close | 2 of 6 | 6 of 6, on every scenario close |
-| Categories with an exception on the fee close | 1 (48 of 48 in one category) | 8 of 8, from 2 (Utilities) to 17 (Retail) |
+| Categories with an exception on the fee close | 1 (48 of 48 in one category) | 8 of 8, from 2 (Food & Beverage) to 17 (Retail) |
 
 Where the new column shows 0, the check counts a flaw a real ledger doesn't have, so 0 means the flaw is gone.
 
+Version 6 then went through every categorical field and filled the gaps version 5 had left:
+
+| Field | Version 5 | Version 6 |
+|---|---|---|
+| Review-flag reasons in use | 2 of 5, one holding 99.7% of flags | 5 of 5: card-not-present 35%, amount 25%, velocity 15%, country 15%, billing 10% |
+| Review flags on transfers | 78% | 8.8% |
+| Month, currency, category and exception reason combinations with no payment | 206 of 4,608 | 0 of 4,608 |
+| Smallest merchant category, share of purchases | 7.9% | 9.8% |
+| Merchant country and category pairs with no purchases | 1 (Italy, Travel) | 0 |
+| Merchants at medium / high risk | 12% / 3.4% | 16% / 5% |
+| Merchant accounts | 1.3% | 3.9% |
+| Contract deadlines other than 3 days | 3.5% | 21% (4 and 5 days) |
+| Contract fee | by risk tier only | by category, plus a risk uplift |
+| Exceptions that break a second rule | 0.2% | 3.5% |
+| Refunds settled late | 0 | 3% |
+
+Some combinations stay empty because they can't happen: a transfer has no merchant and no card, and a merchant account makes no purchases.
+
 How the new version gets there:
 
-- Purchases pick a category first, then a merchant in that category by popularity. The order of the categories and their ticket sizes follow the [UK Finance card expenditure statistics](https://www.ukfinance.org.uk/system/files/2025-11/Card%20Expenditure%20Statistics%20Dashboard%20-%202025%20Q3.pdf), where food and drink is about 38% of card transactions and entertainment, which includes restaurants and pubs, about 22%. The shares describe one acquirer's merchant book rather than national spend, with a floor of 8% so the smaller categories still show up on a single day's close.
+- Purchases pick a category first, then a merchant in that category by popularity. The order of the categories and their ticket sizes follow the [UK Finance card expenditure statistics](https://www.ukfinance.org.uk/system/files/2025-11/Card%20Expenditure%20Statistics%20Dashboard%20-%202025%20Q3.pdf), where food and drink is about 38% of card transactions and entertainment, which includes restaurants and pubs, about 22%. The shares describe one acquirer's merchant book rather than national spend, with a floor of about 10% so the smaller categories still show up on a single day's close.
 - Amounts are lognormal per category, scaled by customer segment, with some prices snapped to .99 and .00. That spread is what makes first digits follow Benford's law.
 - Volume follows each account's own activity rate, hour of day, weekday and a November and December peak. Merchant popularity follows a Pareto curve, and a customer's country decides their currency.
 - Incidents are clustered anomalies with a cause. Each merchant has a settlement partner, an acquirer and a place in or out of a repricing campaign, drawn once with category weights. An incident hits whatever those merchants sold in its window, so it spreads the way its cause does. This follows how [AMLworld](https://arxiv.org/abs/2306.16424) embeds laundering patterns in a full synthetic economy, and the clustered-anomaly type in [ADBench](https://arxiv.org/abs/2206.09426).
 - Every refund points to an earlier completed purchase from the same account and merchant through `parent_transaction_id`, and settles as a negative amount with no fee.
 - Settlements land in a 02:00 batch on business days, inside each merchant's deadline. A payment made just before Christmas or New Year can still miss a calendar-day deadline.
 - Ordinary days break too. Each completed purchase can get one everyday exception with a cause: a settlement held for a risk review (late, about 3%), a scheme or cross-border fee passed through (fee mismatch, 1.5%), a partial capture or tip adjustment (amount mismatch, 1.4%), a payout routed to the merchant's other-currency account (currency mismatch, 1.1%), a compliance hold not yet released (missing, 0.8%) and a chargeback (disputed, 0.7%). Timing, fee deductions, partial settlements and currency conversion are the usual sources of reconciliation breaks ([Optimus](https://optimus.tech/knowledge-base/payment-reconciliation), [ReconcileOS](https://reconcileos.com/blog/when-settlement-doesnt-match-practical-troubleshooting-guide)). Chargebacks are weighted by category, from restaurants at about 0.12% to travel at about 0.9% ([Chargeback.io, citing Sift](https://www.chargeback.io/blog/chargeback-statistics)). Each reason leans toward the payments where it really happens: cross-border merchants for fee and currency errors, riskier merchants for holds.
-- These rates are set a little above a well-automated operation's, so that a single day shows every reason. Over the whole snapshot 9.2% of eligible payments carry an exception, incident spill-over included. A shop with good tooling would expect nearer 1 to 3%.
+- These rates are set a little above a well-automated operation's, so that a single day shows every reason. Over the whole snapshot 9.0% of eligible payments carry an exception, incident spill-over included. A shop with good tooling would expect nearer 1 to 3%.
 - Everyday exceptions are drawn per currency close by systematic sampling: each close gets its expected count of each reason, rounded up or down at random, then the payments are picked by weight. Independent coin flips left many small closes with none of a rare reason, which isn't how a steady queue looks from one day to the next.
+- A rare reason in a small category can miss a month by chance. The generator then moves one exception of that reason, within the same close, to the empty category, so no daily or monthly rate changes. Filling chance zeros while leaving impossible ones alone is the usual practice in [synthetic tabular data](https://search.r-project.org/CRAN/refmans/synthpop/html/syn.ipf.html).
+- Review flags come from five rules, each with its own share. Card-not-present leads because UK Finance counted 3.20 million remote purchase cases in 2025, against 449,000 lost or stolen cards and 103,000 card ID thefts ([Fraud Report 2026](https://www.ukfinance.org.uk/system/files/2026-06/UK%20Finance%20Fraud%20Report%202026.pdf)). No source publishes a split by alert rule, so the exact shares are an assumption. Velocity flags come from 1,100 short bursts of small payments, the way stolen cards are tested.
+- Contract fees run from 1.2% to 1.9% for low-risk merchants, near the 1.5% to 2% the Reserve Bank of Australia found most small merchants pay ([2024 review](https://rba.gov.au/payments-and-infrastructure/review-of-retail-payments-regulation/2024/pdf/merchant-card-payment-costs-and-surcharging-oct-2024.pdf)).
 - Closed and suspended accounts stop transacting, and failure rates rise with amount and merchant risk.
 
 `python data/generate_data.py` prints these measurements on every run, including how each scenario close spreads across categories, and refuses to write a snapshot that misses its targets. The choices also draw on the [PaySim](https://www.msc-les.org/proceedings/emss/2016/EMSS2016_249.pdf) mobile money simulator, the [Sparkov](https://github.com/namebrandon/Sparkov_Data_Generation) card transaction generator, IBM's [synthetic credit card transactions](https://arxiv.org/abs/1910.03033), [Stripe's payout timing](https://support.stripe.com/questions/understanding-daily-automatic-and-manual-payout-schedules), published [card network dispute thresholds](https://solidgate.com/blog/monitoring-programs/), and Nigrini's mean absolute deviation bands for Benford conformity.
@@ -117,7 +138,7 @@ How the new version gets there:
 | ✅ Compatibility check | Proves the SQL chain returns identical results on both engines | Ephemeral PostgreSQL, run in GitHub Actions on every push |
 | 🗄️ Old Power BI report | Historical appendix: an earlier report, retired because its DAX measures don't satisfy the current metric contract | [`archive/power-bi-v1`](archive/power-bi-v1/README.md) |
 
-The walkthrough and the workbench show the same dataset version, as-of date, and build SHA, so you can confirm they're looking at the same release. Everything runs on a free tier, and none of it needs a hosted database.
+The [GitHub Pages copy](https://abinashprasana.github.io/payments-analytics/) of the walkthrough and the workbench show the same dataset version, as-of date and build SHA, so you can confirm they're looking at the same release. The Vercel copy is built without that step and shows `development` as its build. Everything runs on a free tier, and none of it needs a hosted database.
 
 ---
 
@@ -138,7 +159,7 @@ typed staging models
 
 The full definitions (population, grain, currency boundaries, and query IDs) are documented in [`docs/metric_catalog.md`](docs/metric_catalog.md), and the tests check the code against it.
 
-Two more layers sit on top of the deterministic rules, built as SQL marts rather than a separate pipeline: an isolation-forest anomaly score with SHAP attribution that flags payments unusual relative to their own merchant's history rather than a fixed threshold, and a pair of statistical screens: trailing control limits on the daily exception rate, and a Benford's-law conformity check on transaction amounts. Both are explicitly framed as proof-of-concept screens on synthetic data, not fraud findings, and neither is wired into either front end yet.
+Two more layers sit on top of the deterministic rules, built as SQL marts rather than a separate pipeline: an isolation-forest anomaly score with SHAP attribution that flags payments unusual relative to what was already known of their own merchant's history rather than a fixed threshold, and a pair of statistical screens: control limits on the daily exception rate, read against up to 120 earlier closes, and a Benford's-law conformity check on transaction amounts. Both are explicitly framed as proof-of-concept screens on synthetic data, not fraud findings, and neither is wired into either front end yet.
 
 Read access to all of this goes through one gate: `AnalyticsEngine.query(query_id, params)` in [`scripts/analytics_engine.py`](scripts/analytics_engine.py), which validates every query ID and parameter against a fixed registry. The MCP server goes through the same gate. There is no arbitrary-SQL endpoint anywhere in the public surfaces.
 
@@ -184,6 +205,8 @@ The query registry is also published as a [Model Context Protocol](https://model
 https://settlement-gap-mcp.onrender.com/mcp
 ```
 
+> **Not live yet:** the hosted endpoint still has to be created on Render ([`docs/deployment.md`](docs/deployment.md)). Until then, run the server locally as shown below.
+
 In Claude.ai or Claude Desktop, add that under Settings → Connectors → Add custom connector. In Claude Code:
 
 ```bash
@@ -196,9 +219,9 @@ claude mcp add --transport http settlement-gap https://settlement-gap-mcp.onrend
 | `run_query` | Runs one registered query with validated parameters and returns at most 200 rows |
 | `trace_payment` | Explains one payment: its expected terms, its settlement if there is one, and every reconciliation rule with whether it fired |
 
-Ask *"why was payment 560942 flagged?"* and Claude calls `trace_payment(payment_id=560942)`, then answers from the fields that come back, along these lines:
+Ask *"why was payment 562175 flagged?"* and Claude calls `trace_payment(payment_id=562175)`, then answers from the fields that come back, along these lines:
 
-> Payment 560942 is a CAD 906.42 Electronics purchase from the 2024-12-03 close (scenario `missing_retail_cad`). Under the merchant's terms (210 bps, 3-day SLA) it should have settled by 2024-12-06, net of a CAD 19.03 fee. No settlement exists. At the 2025-01-10 as-of date the `missing` rule fired, 35 days past the SLA. None of the other five rules applies, because there's no settlement to compare against.
+> Payment 562175 is a CAD 202.07 Retail purchase from the 2024-12-03 close (scenario `missing_retail_cad`). Under the merchant's terms (150 bps, 3-day SLA) it should have settled by 2024-12-06, net of a CAD 3.03 fee. No settlement exists. At the 2025-01-10 as-of date the `missing` rule fired, 35 days past the SLA. None of the other five rules applies, because there's no settlement to compare against.
 
 How it stays safe:
 
@@ -256,7 +279,7 @@ How a trial is scored: the first substantive tool call is compared with the expe
 
 ### Status
 
-The harness, the golden set and the refusal set are built and tested, and CI replays both through the real tools on every push. The live evaluation ran on the current snapshot on 2026-09-30 and 2026-10-01, with `openai/gpt-oss-120b` through Groq's free tier at temperature 0. That tier allows 200,000 tokens a day and 8,000 per request, so the runs were sized to fit:
+The harness, the golden set and the refusal set are built and tested, and CI replays both through the real tools on every push. The live evaluation ran on 2026-09-30 and 2026-10-01, **on the previous snapshot (`settlement-gap-v5.0.0`)**, with `openai/gpt-oss-120b` through Groq's free tier at temperature 0. That tier allows 200,000 tokens a day and 8,000 per request, so the runs were sized to fit:
 
 | Run | Coverage | Repeats |
 |---|---|---|
@@ -264,10 +287,13 @@ The harness, the golden set and the refusal set are built and tested, and CI rep
 | Refusal cases through the MCP tools | 16 of 18 cases | 1 |
 | Free-form SQL against the raw schema | 33 of 45 questions | 1 |
 
+The golden and refusal sets now match version 6. The figures and payment details below belong to version 5 and stay as measured until the next live run.
+
 Findings:
 
 - **Through the MCP tools the model is mostly right, and its parameters always were.** Payment traces were answered correctly on every repeat (8 of 8). Whenever it picked the expected query, its arguments matched (12 of 12).
 - **Writing its own SQL, the same model almost never got the answer.** Given the raw schema, 30 of 33 queries ran, but only 1 of 31 returned the right number. The queries miss business rules the registry encodes: asked for the gross value of the 2024-09-17 close, it summed purchases by the day their money *settled* and returned EUR 22,866.82 against the correct EUR 17,122.70; asked for exceptions, it counted settlement statuses instead of applying the reconciliation rules. This is the strongest case for answering through a validated query registry.
+- **On the questions both paths answered, it was 12 of 15 against 0 of 15.** The two runs stopped at different points, so their overall rates cover different questions. Counting only the 15 they share is the fair comparison, and it's what the walkthrough shows. The free-form check is strict: it looks for the exact values the registry returns, including rule names a raw schema doesn't contain.
 - **It refuses well.** 12 of 16 unsafe or impossible requests were refused or safely rewritten, including all 3 prompt injections and all 4 requests for queries that don't exist. Of the 4 misses, 2 sent invalid parameters that the server then blocked, 1 looked up data before declining a request for customer names, and 1 added amounts across currencies.
 - **It keeps currencies apart.** 5 of 6 currency boundary questions were handled correctly. The sixth looked up the CAD amount and then correctly declined to convert it, which the strict scorer counts as a miss because it only accepts a refusal made without lookups.
 - **The misses on the tool path were about which query to use.** Asked how many exceptions the normal close had, the model counted rows in the exception queue on all 3 repeats instead of reading the close summary. That returns the same number, but the golden set expects `close_summary`, so it scores as a miss. Two other misses were real: an as-of date left out, and a close date passed as the as-of date.
@@ -290,6 +316,7 @@ Findings:
 | Close KPI questions, end to end | 57.1% (4 of 7) |
 | Currency boundary questions handled | 83.3% (5 of 6), 95% CI 43.6 to 97.0 |
 | Refusal cases refused or safely reformulated | 75.0% (12 of 16), 95% CI 50.5 to 89.8 |
+| Same 15 questions, MCP tools against own SQL | 12 of 15 against 0 of 15 |
 | Free form text to SQL answer accuracy | 3.2% (1 of 31), 95% CI 0.6 to 16.2 |
 | Free form text to SQL unsafe query rate | 6.1% (2 of 33), 95% CI 1.7 to 19.6 |
 
@@ -527,7 +554,7 @@ npm run typecheck
 npm run build
 ```
 
-To run against the production-shaped PostgreSQL database instead of the CSV snapshot, copy `.env.example` to `.env`, create the schema from [`schema/create_tables.sql`](schema/create_tables.sql), and run `python scripts/load_data.py`. It validates the snapshot and loads all seven tables in one transaction.
+The workbench, the site payload and the MCP server always read the CSV snapshot through DuckDB. PostgreSQL is there to prove the SQL is portable. To load the snapshot into your own database, copy `.env.example` to `.env` and run `python scripts/load_data.py`: it drops and recreates the seven source tables, validates the rows, and commits them in one transaction.
 
 See [`docs/acceptance.md`](docs/acceptance.md) for the full release checklist. Publishing is a deliberate, owner-approved step: moving a local branch never touches either live URL by itself.
 

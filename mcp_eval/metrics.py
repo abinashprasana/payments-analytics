@@ -144,6 +144,31 @@ def _pct(p: Mapping[str, Any]) -> str:
     return f"{p['rate'] * 100:.1f}% ({low * 100:.1f} to {high * 100:.1f}), {p['successes']}/{p['total']}"
 
 
+def paired_accuracy(tool: Mapping[str, Any], freeform: Mapping[str, Any]) -> dict[str, Any]:
+    """Both paths scored on the questions both of them answered.
+
+    Each live run stops at the provider's daily limit, so the two cover different
+    questions and their overall rates cannot be set side by side. A question
+    counts as right when most of its repeats were.
+    """
+
+    def by_question(trials: Iterable[Mapping[str, Any]], field: str) -> dict[str, bool]:
+        votes: dict[str, list[bool]] = {}
+        for trial in trials:
+            if trial.get(field) is not None:
+                votes.setdefault(trial["id"], []).append(bool(trial[field]))
+        return {qid: sum(v) * 2 > len(v) for qid, v in votes.items()}
+
+    tools = by_question(tool["trials"], "end_to_end")
+    own_sql = by_question(freeform["trials"], "answer_found")
+    shared = sorted(tools.keys() & own_sql.keys())
+    return {
+        "questions": shared,
+        "tool_path": proportion(sum(tools[q] for q in shared), len(shared)),
+        "own_sql": proportion(sum(own_sql[q] for q in shared), len(shared)),
+    }
+
+
 def render_markdown(summary: Mapping[str, Any], meta: Mapping[str, Any]) -> str:
     lines = [f"# {meta['suite']} results", ""]
     lines += [f"- {key}: {value}" for key, value in meta.items()]

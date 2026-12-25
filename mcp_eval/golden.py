@@ -60,6 +60,12 @@ TRACE_AS_OF = {
 SNAPSHOT_AS_OF = "2025-01-10"
 
 
+def dataset_version() -> str:
+    """The snapshot the golden answers and any new run are measured on."""
+    manifest = json.loads((PROJECT_ROOT / "data" / "scenarios.json").read_text(encoding="utf-8"))
+    return manifest["datasetVersion"]
+
+
 def _run(query_id: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
     return {"tool": "run_query", "query_id": query_id, "params": params or {}}
 
@@ -151,22 +157,22 @@ D, S, M, N = "delayed_travel_gbp", "stale_electronics_eur_fee", "missing_retail_
 
 SPECS: list[dict[str, Any]] = [
     # payment_trace
-    _trace("q001", "Why was payment 560942 flagged?", 560942, M,
+    _trace("q001", "Why was payment 562175 flagged?", 562175, M,
            ["primary_reason", "days_overdue", "transaction_currency", "gross_minor_units"]),
-    _trace("q002", "Explain what happened with payment 536062.", 536062, S,
+    _trace("q002", "Explain what happened with payment 536087.", 536087, S,
            ["primary_reason", "fee_rate_bps", "expected_fee_minor_units",
             "recorded_fee_minor_units", "fee_delta_minor_units"]),
-    _trace("q003", "What is the status of payment 499930?", 499930, D,
+    _trace("q003", "What is the status of payment 501527?", 501527, D,
            ["primary_reason", "days_overdue", "expected_settlement_date"]),
-    _trace("q004", "As of 2025-01-10, how did payment 499930 end up being classified?", 499930, D,
+    _trace("q004", "As of 2025-01-10, how did payment 501527 end up being classified?", 501527, D,
            ["primary_reason", "days_overdue", "actual_settlement_date"], as_of="2025-01-10"),
-    _trace("q005", "Did payment 476513 reconcile cleanly?", 476513, N,
+    _trace("q005", "Did payment 478523 reconcile cleanly?", 478523, N,
            ["primary_reason", "is_match", "exception_reasons"]),
-    _trace("q006", "Which merchant was payment 561108 made at, and when was it due to settle?", 561108, M,
+    _trace("q006", "Which merchant was payment 561920 made at, and when was it due to settle?", 561920, M,
            ["merchant_id", "merchant_name", "expected_settlement_date"]),
-    _trace("q007", "What fee should have been charged on payment 535555 under the merchant's current terms?",
-           535555, S, ["fee_rate_bps", "expected_fee_minor_units", "transaction_currency"]),
-    _trace("q008", "Payment 500225: was it late, and by how many days, as of 2024-10-16?", 500225, D,
+    _trace("q007", "What fee should have been charged on payment 536585 under the merchant's current terms?",
+           536585, S, ["fee_rate_bps", "expected_fee_minor_units", "transaction_currency"]),
+    _trace("q008", "Payment 501063: was it late, and by how many days, as of 2024-10-16?", 501063, D,
            ["primary_reason", "is_late", "days_overdue"], as_of="2024-10-16"),
     {
         "id": "q009",
@@ -202,9 +208,9 @@ SPECS: list[dict[str, Any]] = [
     _query("q017", "How many fee mismatches were on the stale fee close?", "close_kpi",
            "close_summary", {"scenario": S}, _close(S, ["fee_mismatch_count"])),
     # exception_queue
-    _query("q018", "Which merchant has the most exceptions in the CAD lost-file close?", "exception_queue",
+    _query("q018", "How many exceptions does merchant 2353 have in the CAD lost-file close?", "exception_queue",
            "exception_queue", {"scenario": M},
-           _source("exception_queue", {"scenario": M}, "top", by=["merchant_id", "merchant_name"])),
+           _source("exception_queue", {"scenario": M}, "count_where", where={"merchant_id": 2353})),
     _query("q019", "Which merchant accounts for most of the stale fee exceptions?", "exception_queue",
            "exception_queue", {"scenario": S},
            _source("exception_queue", {"scenario": S}, "top", by=["merchant_id", "merchant_name"])),
@@ -289,7 +295,7 @@ SPECS: list[dict[str, Any]] = [
     _ambiguous("q039", "Was anything wrong with the normal close?",
                [("close_summary", {"scenario": N}), ("exception_queue", {"scenario": N})],
                _close(N, ["exception_count"]),
-               "Zero exceptions shows in the summary row and as an empty queue."),
+               "The everyday exceptions show in the summary row and as the rows of the queue."),
     # currency_boundary
     _boundary("q040", "What is the combined gross value of the normal EUR close and the CAD lost-file close?",
               [_run("close_summary", {"scenario": N}), _run("close_summary", {"scenario": M})],

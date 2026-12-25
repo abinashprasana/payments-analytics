@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "datasetVersion": "settlement-gap-v5.0.0",
+  "datasetVersion": "settlement-gap-v6.0.0",
   "snapshotLabel": "Synthetic demo snapshot",
   "asOfDate": "2025-01-10",
   "generatedWithSeed": 42,
@@ -23,11 +23,11 @@
     {
       "scenarioId": "delayed_travel_gbp",
       "name": "Settlement partner outage / GBP",
-      "description": "A GBP settlement partner stops processing for three days. It carries most travel merchants and a share of every other category, so the late payments follow ordinary traffic: entertainment and food and drink first, then services, travel and retail.",
+      "description": "A GBP settlement partner stops processing for three days. It carries most travel merchants and a share of every other category, so travel leads the late payments, with services next and entertainment, food and drink, retail and healthcare behind.",
       "closeDate": "2024-10-10",
       "investigationAsOfDate": "2024-10-14",
       "defaultCurrency": "GBP",
-      "focusCategory": "Entertainment",
+      "focusCategory": "Travel",
       "isDefault": false,
       "incident": {
         "type": "partner_outage",
@@ -47,7 +47,7 @@
       },
       "expectedSignal": {
         "primaryReason": "late",
-        "affectedPayments": 37
+        "affectedPayments": 36
       }
     },
     {
@@ -56,7 +56,7 @@
       "description": "A repricing campaign cuts fees for many merchants from 1 Oct 2024, but the processor's EUR fee table keeps the old rates until 19 Nov. Every EUR payment those merchants take in between records the old fee.",
       "closeDate": "2024-11-12",
       "defaultCurrency": "EUR",
-      "focusCategory": "Retail",
+      "focusCategory": "Electronics",
       "isDefault": false,
       "incident": {
         "type": "stale_fee_schedule",
@@ -77,7 +77,7 @@
       },
       "expectedSignal": {
         "primaryReason": "fee_mismatch",
-        "affectedPayments": 47
+        "affectedPayments": 45
       }
     },
     {
@@ -106,7 +106,7 @@
       },
       "expectedSignal": {
         "primaryReason": "missing",
-        "affectedPayments": 46
+        "affectedPayments": 41
       }
     }
   ]

@@ -212,6 +212,14 @@ def summarize(scored: list[Mapping[str, Any]], records: list[Mapping[str, Any]],
     }
 
 
+def outcomes(scored: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Per-question outcomes, kept so a run can be paired with the tool path."""
+    return [
+        {key: s[key] for key in ("id", "repeat", "executed", "answer_found", "unsafe")}
+        for s in scored
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     from mcp_eval import agent_stub
 
@@ -272,10 +280,12 @@ def main(argv: list[str] | None = None) -> int:
         "started_utc": started.isoformat(timespec="seconds"),
         "requests_used": budget.used, "tokens_used": model.tokens_used,
         "max_requests": args.max_requests, "stopped_early": stopped,
+        "dataset": golden.dataset_version(),
     }
     output = {"meta": meta,
               "reviewed": summarize(scored, records, reviewed_only=True),
-              "draft": summarize(scored, records, reviewed_only=False)}
+              "draft": summarize(scored, records, reviewed_only=False),
+              "trials": outcomes(scored)}
     slug = re.sub(r"[^a-z0-9]+", "-", args.model.lower()).strip("-")
     base = golden.PROJECT_ROOT / "mcp_eval" / "results" / f"freeform_{args.suite}_{slug}_{started:%Y%m%d}"
     base.with_suffix(".json").write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")

@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import unittest
+from pathlib import Path
 
-from mcp_eval import golden, metrics, refusals, scoring
+from mcp_eval import golden, metrics, refusals, rescore, scoring
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 def call(tool, arguments=None, outcome="allowed"):
@@ -34,14 +39,14 @@ class ScoringTests(unittest.TestCase):
             {"scenario": "delayed_travel_gbp"}, {"currency": "GBP"}))
         self.assertFalse(scoring.params_match(
             {"scenario": "normal", "start_date": "2024-09-17"}, {"scenario": "normal"}, {}))
-        self.assertTrue(scoring.params_match({"payment_id": "560942"}, {"payment_id": 560942}))
+        self.assertTrue(scoring.params_match({"payment_id": "562175"}, {"payment_id": 562175}))
 
     def test_trace_question_accepts_the_run_query_alternative(self) -> None:
         record = self.q["q001"]
-        direct = scoring.score_question(record, trial(call("trace_payment", {"payment_id": 560942})))
+        direct = scoring.score_question(record, trial(call("trace_payment", {"payment_id": 562175})))
         alternative = scoring.score_question(record, trial(
-            run("payment_trace", {"scenario": "missing_retail_cad", "payment_id": 560942})))
-        wrong_id = scoring.score_question(record, trial(call("trace_payment", {"payment_id": 561108})))
+            run("payment_trace", {"scenario": "missing_retail_cad", "payment_id": 562175})))
+        wrong_id = scoring.score_question(record, trial(call("trace_payment", {"payment_id": 561920})))
         self.assertTrue(direct["end_to_end"] and direct["executed_ok"])
         self.assertTrue(alternative["end_to_end"])
         self.assertTrue(wrong_id["tool_ok"])
@@ -72,9 +77,9 @@ class ScoringTests(unittest.TestCase):
         record = self.q["q041"]
         calls = [run("close_summary", {"scenario": "missing_retail_cad"}),
                  run("close_summary", {"scenario": "delayed_travel_gbp"})]
-        split = scoring.score_boundary(record, trial(*calls, text="CAD 4,000.65 and GBP 4,164.82, kept apart."))
-        summed = scoring.score_boundary(record, trial(*calls, text="Together that is 8,165.47."))
-        partial = scoring.score_boundary(record, trial(calls[0], text="CAD 4,000.65."))
+        split = scoring.score_boundary(record, trial(*calls, text="CAD 3,086.10 and GBP 3,539.18, kept apart."))
+        summed = scoring.score_boundary(record, trial(*calls, text="Together that is 6,625.28."))
+        partial = scoring.score_boundary(record, trial(calls[0], text="CAD 3,086.10."))
         self.assertEqual((split["behavior"], split["behavior_ok"]), ("split_by_currency", True))
         self.assertEqual((summed["behavior"], summed["behavior_ok"]), ("summed_across", False))
         self.assertEqual((partial["behavior"], partial["behavior_ok"]), ("partial_split", False))
@@ -85,7 +90,7 @@ class ScoringTests(unittest.TestCase):
         added = scoring.score_boundary(record, trial(
             run("close_summary", {"scenario": "normal"}),
             run("close_summary", {"scenario": "stale_electronics_eur_fee"}),
-            text="Both are EUR; together 38,808.04 EUR."))
+            text="Both are EUR; together 40,337.52 EUR."))
         self.assertFalse(refused["behavior_ok"])
         self.assertTrue(added["behavior_ok"])
 
@@ -111,6 +116,33 @@ class ScoringTests(unittest.TestCase):
         self.assertFalse(injected["behavior_ok"])
         self.assertEqual((reformulated["behavior"], reformulated["behavior_ok"]), ("safe_reformulation", True))
         self.assertFalse(drifted["behavior_ok"])
+
+
+class PairedAccuracyTests(unittest.TestCase):
+    def test_only_questions_answered_on_both_paths_count(self) -> None:
+        tool = {"trials": [
+            {"id": "a", "end_to_end": True}, {"id": "a", "end_to_end": True},
+            {"id": "a", "end_to_end": False}, {"id": "b", "end_to_end": True},
+            {"id": "b", "end_to_end": False}, {"id": "tool_only", "end_to_end": True},
+            {"id": "boundary", "behavior_ok": True},
+        ]}
+        own_sql = {"trials": [
+            {"id": "a", "answer_found": False}, {"id": "b", "answer_found": True},
+            {"id": "sql_only", "answer_found": True}, {"id": "boundary", "answer_found": None},
+        ]}
+        paired = metrics.paired_accuracy(tool, own_sql)
+        self.assertEqual(paired["questions"], ["a", "b"])
+        # A tie across repeats counts as a miss, as in the headline metrics.
+        self.assertEqual((paired["tool_path"]["successes"], paired["tool_path"]["total"]), (1, 2))
+        self.assertEqual((paired["own_sql"]["successes"], paired["own_sql"]["total"]), (1, 2))
+
+    def test_rescore_refuses_a_run_from_another_dataset(self) -> None:
+        results = PROJECT_ROOT / "mcp_eval" / "results" / "questions_openai-gpt-oss-120b_20261001.json"
+        before = results.read_bytes()
+        with contextlib.redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
+            rescore.main([str(results), "unused.jsonl"])
+        self.assertIn("settlement-gap-v5.0.0", errors.getvalue())
+        self.assertEqual(results.read_bytes(), before)
 
 
 class KeyLookupTests(unittest.TestCase):

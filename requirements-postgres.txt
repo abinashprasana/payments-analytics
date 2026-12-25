@@ -6,3 +6,4 @@
 # previously stalled the Streamlit Community Cloud build entirely.
 psycopg2-binary==2.9.12
 sqlalchemy==2.0.50
+python-dotenv==1.2.2
