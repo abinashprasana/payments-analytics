@@ -5,15 +5,18 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import duckdb
 import pandas as pd
 
 import data.generate_data as generator
 from scripts.analytics_engine import AnalyticsEngine, QUERY_REQUIRED
+from scripts.build_snapshot import build as build_snapshot
 from scripts.anomaly_scoring import EXPLAINED_PAYMENTS, FEATURE_COLUMNS
 from scripts.generate_artifacts import build_payload, export_marts
 
@@ -43,6 +46,34 @@ class SettlementCoreTests(unittest.TestCase):
         if not hasattr(cls, "_scored"):
             cls._scored = cls.engine.query("exception_scoring")
         return cls._scored
+
+    def test_a_prepared_snapshot_answers_exactly_like_the_csvs(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "snapshot.duckdb"
+            build_snapshot(path)
+            with mock.patch.dict(os.environ, {"SETTLEMENT_GAP_SNAPSHOT": str(path)}):
+                with mock.patch("scripts.analytics_engine.create_source_tables") as parse:
+                    prepared = AnalyticsEngine(build_sha="test")
+                parse.assert_not_called()
+            with prepared:
+                for query_id in ("catalog_metrics", "quality_results", "exception_rate_screen", "benford_conformity"):
+                    pd.testing.assert_frame_equal(prepared.query(query_id), self.engine.query(query_id))
+                for scenario in (item["scenarioId"] for item in self.manifest["scenarios"]):
+                    for query_id in ("close_summary", "close_history", "segment_isolation", "exception_queue"):
+                        pd.testing.assert_frame_equal(
+                            prepared.query(query_id, {"scenario": scenario}),
+                            self.engine.query(query_id, {"scenario": scenario}),
+                        )
+            # A copy made from other data, or a broken file, is ignored.
+            with duckdb.connect(str(path)) as stale:
+                stale.execute("UPDATE source SET fingerprint = 'older data'")
+            broken = Path(folder) / "broken.duckdb"
+            broken.write_bytes(b"not a database")
+            for unusable in (path, broken, Path(folder) / "absent.duckdb"):
+                with mock.patch.dict(os.environ, {"SETTLEMENT_GAP_SNAPSHOT": str(unusable)}):
+                    with mock.patch("scripts.analytics_engine.create_source_tables", side_effect=RuntimeError("parsed")):
+                        with self.assertRaisesRegex(RuntimeError, "parsed"):
+                            AnalyticsEngine(build_sha="test")
 
     def test_strict_query_registry_requires_scope(self) -> None:
         self.assertEqual(QUERY_REQUIRED["close_summary"], {"scenario"})

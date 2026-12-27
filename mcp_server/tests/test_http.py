@@ -2,6 +2,7 @@ import json
 import socket
 import threading
 import time
+from importlib.metadata import version
 
 import anyio
 import httpx2
@@ -9,6 +10,7 @@ import pytest
 import uvicorn
 from mcp import Client
 
+from settlement_gap_mcp import http as http_module
 from settlement_gap_mcp import server
 from settlement_gap_mcp.http import RateLimit, client_id, create_app
 
@@ -80,6 +82,47 @@ def test_foreign_origin_is_rejected(base_url):
 def test_oversized_body_is_rejected(base_url):
     response = _rpc(base_url, b"{" + b" " * (32 * 1024) + b"}")
     assert response.status_code == 413
+
+
+def test_a_person_opening_the_address_gets_a_page(base_url):
+    page = httpx2.get(base_url + "/mcp", headers={"accept": "text/html"}, follow_redirects=True)
+    assert page.status_code == 200 and str(page.url).endswith("/")
+    assert "read-only MCP server" in page.text and "settlement-gap-v" in page.text
+
+
+def test_an_idle_stream_is_refused_instead_of_held_open(base_url):
+    response = httpx2.get(base_url + "/mcp", headers={"accept": "text/event-stream"}, timeout=5)
+    assert response.status_code == 405 and response.headers["allow"] == "POST"
+
+
+def test_limited_callers_are_told_when_to_retry():
+    sent = []
+
+    async def go():
+        async def send(message):
+            sent.append(message)
+
+        limiter = RateLimit(app=None, per_minute=30)
+        limiter.buckets["unknown"] = (0.0, time.monotonic())
+        await limiter({"type": "http", "method": "POST", "path": "/mcp", "headers": []}, None, send)
+
+    anyio.run(go)
+    assert sent[0]["status"] == 429 and (b"retry-after", b"2") in sent[0]["headers"]
+    assert json.loads(sent[1]["body"])["error"]["code"] == -32000
+
+
+@pytest.mark.parametrize(("hosted", "expected"), [(None, "127.0.0.1"), ("true", "0.0.0.0")])
+def test_only_the_hosted_copy_listens_beyond_this_machine(monkeypatch, hosted, expected):
+    seen = {}
+    monkeypatch.setenv("SETTLEMENT_GAP_AUDIT_SINK", "stdout")
+    monkeypatch.setenv("RENDER", hosted) if hosted else monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.setattr(http_module.uvicorn, "run", lambda app, **kwargs: seen.update(kwargs))
+    http_module.main()
+    assert seen["host"] == expected
+
+
+def test_server_reports_its_version():
+    assert server.mcp.version == version("settlement-gap-mcp")
 
 
 def test_rate_limit_bucket():

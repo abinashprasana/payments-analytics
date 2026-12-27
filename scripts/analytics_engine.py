@@ -8,6 +8,7 @@ chain; Pandas is used solely as the returned table representation.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import os
 import subprocess
@@ -85,6 +86,32 @@ QUERY_REQUIRED: dict[str, frozenset[str]] = {
 }
 
 
+def _quoted(path: Path) -> str:
+    return path.resolve().as_posix().replace("'", "''")
+
+
+def source_fingerprint(raw_data_dir: Path) -> str:
+    """One hash over the source CSVs, so a prepared copy can prove it matches them."""
+    digest = hashlib.sha256()
+    for table in SOURCE_TABLES:
+        with (raw_data_dir / f"{table}.csv").open("rb") as handle:
+            digest.update(hashlib.file_digest(handle, "sha256").digest())
+    return digest.hexdigest()
+
+
+def create_source_tables(connection: duckdb.DuckDBPyConnection, raw_data_dir: Path) -> None:
+    """Parse the source CSVs into tables."""
+    for table in SOURCE_TABLES:
+        path = raw_data_dir / f"{table}.csv"
+        if not path.is_file():
+            raise FileNotFoundError(f"Missing snapshot source: {path}")
+        connection.execute(
+            f"CREATE TABLE {table} AS "
+            f"SELECT * FROM read_csv_auto('{_quoted(path)}', header=true, "
+            "sample_size=-1, nullstr='')"
+        )
+
+
 class AnalyticsEngine:
     """Build and query a cached-friendly in-memory DuckDB snapshot."""
 
@@ -154,17 +181,32 @@ class AnalyticsEngine:
     def __exit__(self, *_: object) -> None:
         self.close()
 
+    def _load_snapshot(self) -> bool:
+        """Copy the tables from a file prepared by scripts/build_snapshot.py.
+
+        Parsing the CSVs takes about a minute on a free host's tenth of a CPU. The
+        file is used only if it was made from exactly these CSVs.
+        """
+        path = os.getenv("SETTLEMENT_GAP_SNAPSHOT")
+        if not path or not Path(path).is_file():
+            return False
+        try:
+            self.connection.execute(f"ATTACH '{_quoted(Path(path))}' AS prepared (READ_ONLY)")
+        except duckdb.Error:
+            return False
+        try:
+            made_from = self.connection.execute("SELECT fingerprint FROM prepared.source").fetchone()
+            if made_from != (source_fingerprint(self.raw_data_dir),):
+                return False
+            for table in SOURCE_TABLES:
+                self.connection.execute(f"CREATE TABLE {table} AS SELECT * FROM prepared.{table}")
+            return True
+        finally:
+            self.connection.execute("DETACH prepared")
+
     def _load_sources(self) -> None:
-        for table in SOURCE_TABLES:
-            path = self.raw_data_dir / f"{table}.csv"
-            if not path.is_file():
-                raise FileNotFoundError(f"Missing snapshot source: {path}")
-            escaped = path.resolve().as_posix().replace("'", "''")
-            self.connection.execute(
-                f"CREATE TABLE {table} AS "
-                f"SELECT * FROM read_csv_auto('{escaped}', header=true, "
-                "sample_size=-1, nullstr='')"
-            )
+        if not self._load_snapshot():
+            create_source_tables(self.connection, self.raw_data_dir)
 
     def _execute_models(self) -> None:
         files = sorted(self.model_dir.glob("*.sql"))

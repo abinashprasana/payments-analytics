@@ -9,6 +9,7 @@ from __future__ import annotations
 import functools
 import json
 import sys
+from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -125,6 +126,9 @@ class AuditedServer(MCPServer):
 
 mcp = AuditedServer(
     "settlement-gap",
+    title="The Settlement Gap",
+    version=version("settlement-gap-mcp"),
+    website_url="https://abinashprasana.github.io/payments-analytics/",
     instructions=(
         "Read-only reconciliation analytics over a synthetic payments snapshot. "
         "Use list_queries to discover the registry, run_query to execute a registered query, "

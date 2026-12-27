@@ -7,8 +7,15 @@ services:
     name: settlement-gap-mcp
     runtime: python
     plan: free
-    buildCommand: pip install uv==0.12.19 && uv sync --project mcp_server --locked --no-dev
-    startCommand: uv run --project mcp_server --no-dev --no-sync settlement-gap-mcp-http
+    # The free plan has a tenth of a CPU, and the service starts again after every
+    # sleep. So Python is compiled and the CSVs are parsed here, once, and not on
+    # each start.
+    buildCommand: >-
+      pip install uv==0.12.19 &&
+      uv sync --project mcp_server --locked --no-dev --compile-bytecode &&
+      mcp_server/.venv/bin/python scripts/build_snapshot.py data/snapshot.duckdb &&
+      mcp_server/.venv/bin/python -m compileall -q scripts mcp_server/settlement_gap_mcp
+    startCommand: mcp_server/.venv/bin/settlement-gap-mcp-http
     healthCheckPath: /healthz
     autoDeployTrigger: checksPass
     buildFilter:
@@ -16,11 +23,14 @@ services:
         - mcp_server/**
         - scripts/analytics_engine.py
         - scripts/anomaly_scoring.py
+        - scripts/build_snapshot.py
         - sql/models/**
         - data/raw/**
         - data/scenarios.json
         - render.yaml
     envVars:
+      - key: SETTLEMENT_GAP_SNAPSHOT
+        value: data/snapshot.duckdb
       - key: SETTLEMENT_GAP_AUDIT_SINK
         value: stdout
       - key: SETTLEMENT_GAP_AUDIT_SALT
