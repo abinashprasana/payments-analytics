@@ -58,9 +58,9 @@ const CHAPTER_NAV_SCRIPT = `
         try {
           await navigator.clipboard.writeText(source.textContent.trim());
           button.textContent = 'Copied';
-          if (status) status.textContent = 'Endpoint copied to the clipboard.';
+          if (status) status.textContent = 'Copied to the clipboard.';
         } catch {
-          if (status) status.textContent = 'Copy failed; select the address instead.';
+          if (status) status.textContent = 'Copy failed. Select the text instead.';
         }
         window.setTimeout(() => {
           button.textContent = 'Copy';

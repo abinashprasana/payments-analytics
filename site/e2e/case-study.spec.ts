@@ -110,7 +110,13 @@ test.describe("authored settlement walkthrough", () => {
     for (const step of await ask.locator(".mcp-step").all()) {
       await expect(step).toHaveCSS("opacity", "1");
     }
-    await expect(ask.locator("#mcp-endpoint-url")).toHaveText(/^https:\/\/.+\/mcp$/);
+    // Hosted, the page offers the address. Otherwise it offers a command that works
+    // today, and no dead address appears anywhere.
+    const connect = ask.locator("#mcp-connect");
+    await expect(connect).toHaveText(/^https:\/\/.+\/mcp$|^claude mcp add settlement-gap -- uv /);
+    if (!(await connect.textContent())!.startsWith("https://")) {
+      expect(await page.content()).not.toContain("onrender.com");
+    }
     for (const tool of projectData.ask.tools) {
       await expect(ask.locator("code", { hasText: tool.name }).first()).toBeVisible();
     }
@@ -231,6 +237,7 @@ test.describe("authored settlement walkthrough", () => {
   });
 
   test("never stacks text while the wheel turns, down or up", async ({ page }) => {
+    test.slow(); // The whole page, twice, in small steps.
     await openCaseStudy(page);
     const { width, height } = page.viewportSize()!;
     await page.mouse.move(width / 2, height / 2);

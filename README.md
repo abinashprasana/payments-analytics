@@ -84,7 +84,7 @@ Amounts, categories, timing and error rates follow published card payment statis
 |---|---|---|
 | 📖 [Walkthrough](https://abinashprasana.github.io/payments-analytics/) | Tells the investigation, with the SQL behind every number | GitHub Pages, with a [copy on Vercel](https://payments-analytics-kappa.vercel.app/) |
 | 🧭 [Workbench](https://abinashprasana-payments-analytics-dashboardapp-mrsz1m.streamlit.app/) | Lets you triage any of the four days and trace a payment | Streamlit Community Cloud, in-memory DuckDB |
-| 🤖 Ask Claude (MCP) | Answers plain-English questions through the same queries | Your own machine for now. The hosted copy isn't live yet |
+| 🤖 Ask Claude (MCP) | Answers plain-English questions through the same queries | Your own machine |
 | ✅ Engine check | Proves DuckDB and PostgreSQL agree | GitHub Actions, on every push |
 
 The GitHub Pages site and the workbench both show their dataset version and build, so you can see they come from the same release.
@@ -180,7 +180,7 @@ For Claude Desktop, add it to `claude_desktop_config.json` with an absolute path
 }
 ```
 
-`uv run settlement-gap-mcp-http` serves the same tools over HTTP on `http://127.0.0.1:8000/mcp`, the way the hosted copy runs. The hosted copy is a free Render web service defined in [`render.yaml`](render.yaml); [`docs/deployment.md`](docs/deployment.md) covers creating it.
+`uv run settlement-gap-mcp-http` serves the same tools over HTTP on `http://127.0.0.1:8000/mcp`. The repository can also host it for free: [`docs/deployment.md`](docs/deployment.md) has the steps and the limits.
 
 </details>
 

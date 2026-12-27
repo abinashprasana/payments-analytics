@@ -679,6 +679,7 @@ th { color: var(--muted); font-weight: 500; }
 .mcp-endpoint code { min-width: 0; flex: 1; padding: var(--sp-3); user-select: all; }
 .mcp-copy { min-width: 84px; min-height: 48px; border: 0; border-left: 1px solid var(--line-strong); background: transparent; cursor: pointer; }
 .mcp-copy:hover { background: rgba(236, 237, 233, 0.1); }
+.use-panel small a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .mcp-endpoint__status:empty { display: none; }
 .mcp-clients { display: grid; gap: var(--sp-3); font-size: var(--fs-75); }
 

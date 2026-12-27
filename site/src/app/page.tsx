@@ -31,6 +31,9 @@ const matchedTally = tallies.find(({ outcome }) => outcome === "matched")!;
 const qualityPassed = validation.qualityResults.filter(({ status }) => status === "pass").length;
 const reasons = [...projectData.primaryLabelPrecedence, "matched"];
 
+const { mcpUrl } = publicConfig;
+const localMcpCommand = "claude mcp add settlement-gap -- uv --directory ./mcp_server run settlement-gap-mcp";
+
 const workbenchUrl = (() => {
   const params = new URLSearchParams({
     view: "trace",
@@ -409,17 +412,25 @@ export default function Home() {
                   <span key={tool.name}>{index ? ", " : ""}<code>{tool.name}</code></span>
                 ))}. None of them takes SQL.</p>
                 <div className="mcp-endpoint">
-                  <code id="mcp-endpoint-url">{publicConfig.mcpUrl}</code>
-                  <button type="button" className="mcp-copy" data-copy="mcp-endpoint-url" hidden>Copy</button>
+                  <code id="mcp-connect">{mcpUrl || localMcpCommand}</code>
+                  <button type="button" className="mcp-copy" data-copy="mcp-connect" hidden>Copy</button>
                 </div>
                 <p className="mcp-endpoint__status" aria-live="polite" data-copy-status />
-                <small>The hosted server isn&apos;t live yet. For now, run it on your own machine with the last command under How to connect.</small>
+                <small>{mcpUrl
+                  ? "This runs on a free server that sleeps when nobody uses it, so the first call can take up to a minute."
+                  : <>It runs on your own machine. Clone the <a href={publicConfig.repositoryUrl} target="_blank" rel="noreferrer">repository</a>, install <a href="https://docs.astral.sh/uv/" target="_blank" rel="noreferrer">uv</a>, then run this from the project folder.</>}</small>
                 <details className="reveal-details">
-                  <summary>How to connect</summary>
+                  <summary>{mcpUrl ? "How to connect" : "Using Claude Desktop instead"}</summary>
                   <dl className="mcp-clients">
-                    <div><dt>Claude.ai and Claude Desktop</dt><dd>Settings, Connectors, Add custom connector, then paste the endpoint.</dd></div>
-                    <div><dt>Claude Code</dt><dd><code>claude mcp add --transport http settlement-gap {publicConfig.mcpUrl}</code></dd></div>
-                    <div><dt>Local, no network</dt><dd><code>cd mcp_server &amp;&amp; uv run settlement-gap-mcp</code></dd></div>
+                    {mcpUrl ? (
+                      <>
+                        <div><dt>Claude.ai and Claude Desktop</dt><dd>Settings, Connectors, Add custom connector, then paste the address.</dd></div>
+                        <div><dt>Claude Code</dt><dd><code>claude mcp add --transport http settlement-gap {mcpUrl}</code></dd></div>
+                        <div><dt>On your own machine</dt><dd><code>{localMcpCommand}</code></dd></div>
+                      </>
+                    ) : (
+                      <div><dt>Claude Desktop</dt><dd>Add the server to its config file. The <a href={`${publicConfig.repositoryUrl}#-ask-claude-mcp`} target="_blank" rel="noreferrer">README</a> has the lines to paste.</dd></div>
+                    )}
                   </dl>
                 </details>
               </div>

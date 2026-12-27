@@ -16,13 +16,14 @@ export function findOverlaps(): string[] {
     const element = walker.currentNode.parentElement!;
     const text = walker.currentNode.textContent!.trim();
     if (!text || element.closest(`${covers}, script, style, .visually-hidden`)) continue;
+    // Most text is off screen, so find where it is before asking how it looks.
+    range.selectNodeContents(walker.currentNode);
+    const boxes = [...range.getClientRects()].filter((box) => box.width > 2 && box.bottom > top && box.top < innerHeight);
+    if (!boxes.length) continue;
     let opacity = 1;
     for (let at: Element | null = element; at; at = at.parentElement) opacity *= Number(getComputedStyle(at).opacity);
     if (opacity < 0.12 || !element.checkVisibility({ visibilityProperty: true })) continue;
-    range.selectNodeContents(walker.currentNode);
-    for (const box of range.getClientRects()) {
-      if (box.width > 2 && box.bottom > top && box.top < innerHeight) seen.push({ text, element, box });
-    }
+    for (const box of boxes) seen.push({ text, element, box });
   }
   const pinned = document.querySelector(".cloth");
   const cloth = pinned && innerWidth <= 900 ? pinned.getBoundingClientRect() : null;

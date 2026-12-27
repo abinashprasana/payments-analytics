@@ -22,15 +22,46 @@ It builds a cached in-memory DuckDB database from the committed synthetic snapsh
 
 PostgreSQL remains the documented local, production-shaped runtime. CI starts an ephemeral PostgreSQL service, loads the same snapshot atomically, executes the model chain, and compares its public results with DuckDB. No hosted PostgreSQL service is required.
 
-## Ask Claude: MCP server on Render
+## Ask Claude: MCP server
 
-The read-only MCP endpoint is a free Render web service defined in [`render.yaml`](../render.yaml). It serves the same three tools as the local stdio server, over stateless Streamable HTTP at `/mcp`, and answers Render's health check at `/healthz`.
+The MCP server runs on your own machine over stdio, as the README shows. The repository can also host it for free on Render, from [`render.yaml`](../render.yaml), so Claude can reach it at a public address. It serves the same three tools over stateless Streamable HTTP at `/mcp`, answers a health check at `/healthz`, and shows a short page to anyone who opens the address in a browser.
 
-**It has not been created yet, so the public URL returns 404.** It has to be created once by hand: in the Render dashboard, choose New → Blueprint, pick this repository, and apply. After that Render redeploys on its own, but only once GitHub checks pass on `main` (`autoDeployTrigger: checksPass`) and only when a file the server reads has changed (`buildFilter`). The service name `settlement-gap-mcp` should give `https://settlement-gap-mcp.onrender.com/mcp`. If Render hands out a different hostname, set `NEXT_PUBLIC_MCP_URL` for the Pages build and `MCP_PUBLIC_URL` for the workbench.
+**Whether it is hosted is one setting in each app:** `mcpUrl` in [`site/src/lib/config.ts`](../site/src/lib/config.ts) and `MCP_PUBLIC_URL` in [`dashboard/app.py`](../dashboard/app.py). Both are empty while there is no hosted copy, and the apps then show the local command. Fill them in only once the address answers, so no page offers a dead one.
 
-The free instance sleeps when idle, and the first call after that wakes it in 30 to 60 seconds. It uses about 150 MB of its 512 MB. Requests must carry an allowed Host and Origin (Render's own hostname is added from `RENDER_EXTERNAL_HOSTNAME`), bodies are capped at 16 KB, and each caller gets 30 calls a minute. On Render the caller is read from `CF-Connecting-IP`, which Cloudflare sets and callers can't forge; the last `X-Forwarded-For` entry there is Render's own proxy ([observed behaviour](https://github.com/johnbeynon/header-test)). Everyone using the endpoint from Claude.ai arrives from Anthropic's addresses, so they can share a limit. Every call writes one audit line to the service log. The blueprint generates `SETTLEMENT_GAP_AUDIT_SALT`, so the caller hashes in those lines can't be reversed into addresses.
+### Create it
 
-To roll back, redeploy the previous commit from the Render dashboard or revert on `main`. The `mcp-server` CI job runs `uv sync --locked` and `uv run pytest`, which covers both transports, the pinned tool definitions, and the check that the case-study replay still matches the tool.
+1. In the [Render dashboard](https://dashboard.render.com), choose **New**, then **Blueprint**.
+2. Choose **Connect** beside this repository, give the Blueprint a name and keep the branch as `main`.
+3. Render reads `render.yaml` and lists one free web service, `settlement-gap-mcp`. Choose **Deploy Blueprint**.
+4. The build takes a few minutes. It is done when the service says **Live**.
+5. Open the address at the top of the service page. It should say "This is a read-only MCP server".
+6. Check it from `mcp_server/` with `uv run python tests/check_live.py https://<address>`. It calls all three tools and tries requests that must be refused.
+7. Put `https://<address>/mcp` in both settings above, then release as usual.
+
+### Stay free
+
+- Render gives each workspace 750 free hours a month, shared by all its free web services. If they run out, every free service stops until the next month. A sleeping service uses none, so this one should be left to sleep. Don't ping it to keep it awake.
+- With a payment card on file, Render bills for bandwidth or build minutes beyond the included amount. Without one it pauses the services instead. If a card is on file, set a spend limit under Billing.
+- After that, Render redeploys only when GitHub's checks pass on `main` (`autoDeployTrigger: checksPass`) and a file the server reads has changed (`buildFilter`).
+
+### What it does on a small machine
+
+The free plan has a tenth of a CPU and 512 MB, and the service starts from scratch after every sleep. Parsing the CSVs and compiling Python on each start took more than two minutes, so the build does both once. `scripts/build_snapshot.py` writes the parsed tables to a file, and the engine uses it only if its fingerprint matches the CSVs. In a Linux container held to the free plan's limits it starts in 31 to 38 seconds and uses about 250 MB. Render's own start adds to that, so expect up to a minute.
+
+### Limits
+
+It is public and has no sign-in, because there is nothing private behind it and nothing it can change. Instead:
+
+- Requests must carry an allowed Host and Origin. Render's own hostname is added from `RENDER_EXTERNAL_HOSTNAME`.
+- Bodies are capped at 16 KB and results at 200 rows.
+- Each caller gets 30 requests a minute, and is told when to retry. On Render the caller is read from `CF-Connecting-IP`, which Cloudflare sets and callers can't forge ([observed behaviour](https://github.com/johnbeynon/header-test)). Everyone using it from Claude.ai arrives from Anthropic's addresses, so they can share a limit.
+- Idle streams are refused, so nothing holds a connection open.
+- Every call writes one audit line to the service log. `SETTLEMENT_GAP_AUDIT_SALT` is generated by Render and never stored here, so the caller hashes can't be turned back into addresses.
+- Outside Render the HTTP version listens on this machine only.
+
+These follow the [MCP transport rules](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) and its [security guidance](https://modelcontextprotocol.io/docs/tutorials/security/security_best_practices). Studies of real MCP servers find that misleading tool definitions are a main way they are abused ([MCPTox](https://arxiv.org/abs/2508.14925), [a survey of 67,057 servers](https://arxiv.org/abs/2510.16558)), which is why a test pins every tool's name, description and inputs.
+
+To take it down, empty both settings and release, then delete the service in Render. To roll back, redeploy the previous commit from the Render dashboard or revert on `main`.
 
 ## Release and rollback
 

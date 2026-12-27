@@ -78,11 +78,9 @@ REPOSITORY_URL = os.getenv(
     "REPOSITORY_URL",
     "https://github.com/abinashprasana/payments-analytics",
 ).strip()
-# Read-only MCP endpoint (render.yaml). Empty string hides the catalog panel.
-MCP_PUBLIC_URL = os.getenv(
-    "MCP_PUBLIC_URL",
-    "https://settlement-gap-mcp.onrender.com/mcp",
-).strip()
+# The hosted MCP server. Empty means it isn't hosted, and the catalog shows how to
+# run it locally. Fill it in only once the address answers (docs/deployment.md).
+MCP_PUBLIC_URL = os.getenv("MCP_PUBLIC_URL", "").strip()
 
 st.set_page_config(
     page_title="Settlement Operations Workbench",
@@ -884,18 +882,24 @@ def render_catalog_view(engine: Any, metadata: Mapping[str, Any]) -> None:
                 },
             )
 
-    if MCP_PUBLIC_URL:
-        with st.expander("Ask Claude about this snapshot (MCP)"):
-            st.markdown(
-                "Claude can use the same queries through a read-only MCP server. It can list "
-                "them, run one or trace a payment. It can't write its own SQL, and every "
-                "call is logged."
-            )
+    with st.expander("Ask Claude about this snapshot (MCP)"):
+        st.markdown(
+            "Claude can use the same queries through a read-only MCP server. It can list "
+            "them, run one or trace a payment. It can't write its own SQL, and every "
+            "call is logged."
+        )
+        if MCP_PUBLIC_URL:
             st.code(MCP_PUBLIC_URL, language=None)
-            st.caption("The hosted server isn't live yet. The README shows how to run it locally.")
             st.caption(
-                "In Claude, add it under Settings → Connectors → Add custom connector. "
-                "In Claude Code: `claude mcp add --transport http settlement-gap <endpoint>`."
+                "This runs on a free server that sleeps when nobody uses it, so the first "
+                "call can take up to a minute. In Claude, open Settings, Connectors, Add "
+                "custom connector, and paste the address."
+            )
+        else:
+            st.code("claude mcp add settlement-gap -- uv --directory ./mcp_server run settlement-gap-mcp", language=None)
+            st.caption(
+                "It runs on your own machine. Clone the repository, install uv, then run "
+                "this from the project folder. The README covers Claude Desktop."
             )
 
     st.caption(
