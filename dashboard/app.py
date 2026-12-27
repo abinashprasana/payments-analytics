@@ -8,6 +8,7 @@ rows.
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from datetime import date
 from html import escape
@@ -22,6 +23,35 @@ import streamlit as st
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
+
+
+def current_release() -> str:
+    """Name the commit being served, or "local" outside a checkout."""
+
+    named = os.getenv("BUILD_SHA") or os.getenv("GITHUB_SHA")
+    if named:
+        return named
+    try:
+        return subprocess.run(
+            ["git", "rev-parse", "--short=12", "HEAD"],
+            cwd=PROJECT_DIR,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=3,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return "local"
+
+
+# Streamlit Cloud loads a new release without restarting Python, so this file is new
+# while the modules it imports are still the old ones. Drop those, so they load again.
+RELEASE = current_release()
+if getattr(sys, "_settlement_gap_release", None) != RELEASE:
+    for module_name in list(sys.modules):
+        if module_name.startswith(("dashboard.", "scripts.")):
+            del sys.modules[module_name]
+    sys._settlement_gap_release = RELEASE  # type: ignore[attr-defined]
 
 from dashboard.workbench_ui import (  # noqa: E402
     DEFAULT_VIEW,
@@ -55,7 +85,7 @@ from scripts.tally import long_date, tally_record  # noqa: E402
 from scripts.wording import METRICS, MODELS, QUALITY_CHECKS  # noqa: E402
 
 try:
-    from scripts.analytics_engine import AnalyticsEngine, current_build
+    from scripts.analytics_engine import AnalyticsEngine
 
     ENGINE_IMPORT_ERROR: Exception | None = None
 except Exception as exc:  # pragma: no cover - actionable runtime state
@@ -138,8 +168,7 @@ def scenario_changed() -> None:
 def get_engine(release: str) -> Any:
     """Build the in-memory snapshot and SQL marts, once per release.
 
-    Streamlit Cloud loads a new release without restarting, so an engine cached
-    without its release would go on serving the previous one.
+    Cached without its release, it would go on serving the previous one.
     """
 
     if AnalyticsEngine is None:
@@ -925,7 +954,7 @@ if ENGINE_IMPORT_ERROR is not None:
 
 try:
     with st.spinner("Building the synthetic settlement snapshot"):
-        analytics = get_engine(current_build(PROJECT_DIR))
+        analytics = get_engine(RELEASE)
 except Exception as exc:  # pragma: no cover - deployment-dependent
     st.error(
         "The workbench could not build its in-memory SQL snapshot. "

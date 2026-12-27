@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 import xml.etree.ElementTree as ET
 from datetime import date
@@ -321,12 +322,14 @@ class WorkbenchAppTests(unittest.TestCase):
             "Session review state cleared.", [item.value for item in app.success]
         )
 
-    def test_a_new_release_replaces_the_cached_engine(self) -> None:
+    def test_a_new_release_replaces_the_old_modules_and_engine(self) -> None:
         for sha in ("a" * 40, "b" * 40):
             with mock.patch.dict("os.environ", {"BUILD_SHA": sha}):
                 app = new_app(view="close", scenario="normal").run()
             self.assert_clean_run(app)
             self.assertIn(f"Build {sha[:8]}<", " ".join(str(item.value) for item in app.markdown))
+            # What Streamlit Cloud leaves behind: a module without what the new page needs.
+            del sys.modules["scripts.analytics_engine"].AnalyticsEngine
 
     def test_catalog_discloses_snapshot_build_runtime_and_hibernation(self) -> None:
         app = new_app(view="catalog", scenario="normal")

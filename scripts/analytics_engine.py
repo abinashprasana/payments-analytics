@@ -112,25 +112,6 @@ def create_source_tables(connection: duckdb.DuckDBPyConnection, raw_data_dir: Pa
         )
 
 
-def current_build(root: Path) -> str:
-    """Name the released commit, or "local" outside a checkout."""
-
-    named = os.getenv("BUILD_SHA") or os.getenv("GITHUB_SHA")
-    if named:
-        return named
-    try:
-        return subprocess.run(
-            ["git", "rev-parse", "--short=12", "HEAD"],
-            cwd=root,
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=3,
-        ).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return "local"
-
-
 class AnalyticsEngine:
     """Build and query a cached-friendly in-memory DuckDB snapshot."""
 
@@ -166,7 +147,19 @@ class AnalyticsEngine:
         # network, so both are closed off and the settings locked.
         self.connection.execute("SET enable_external_access = false")
         self.connection.execute("SET lock_configuration = true")
-        detected_sha = build_sha or current_build(self.project_root)
+        detected_sha = build_sha or os.getenv("BUILD_SHA") or os.getenv("GITHUB_SHA")
+        if not detected_sha:
+            try:
+                detected_sha = subprocess.run(
+                    ["git", "rev-parse", "--short=12", "HEAD"],
+                    cwd=self.project_root,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                ).stdout.strip()
+            except (OSError, subprocess.SubprocessError):
+                detected_sha = "local"
         self.build_metadata = {
             "dataset_version": self._manifest["datasetVersion"],
             "snapshot_label": self._manifest["snapshotLabel"],
