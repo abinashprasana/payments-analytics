@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 from datetime import date
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from streamlit.testing.v1 import AppTest
 
@@ -319,6 +320,13 @@ class WorkbenchAppTests(unittest.TestCase):
         self.assertIn(
             "Session review state cleared.", [item.value for item in app.success]
         )
+
+    def test_a_new_release_replaces_the_cached_engine(self) -> None:
+        for sha in ("a" * 40, "b" * 40):
+            with mock.patch.dict("os.environ", {"BUILD_SHA": sha}):
+                app = new_app(view="close", scenario="normal").run()
+            self.assert_clean_run(app)
+            self.assertIn(f"Build {sha[:8]}<", " ".join(str(item.value) for item in app.markdown))
 
     def test_catalog_discloses_snapshot_build_runtime_and_hibernation(self) -> None:
         app = new_app(view="catalog", scenario="normal")

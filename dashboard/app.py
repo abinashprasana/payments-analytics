@@ -55,7 +55,7 @@ from scripts.tally import long_date, tally_record  # noqa: E402
 from scripts.wording import METRICS, MODELS, QUALITY_CHECKS  # noqa: E402
 
 try:
-    from scripts.analytics_engine import AnalyticsEngine
+    from scripts.analytics_engine import AnalyticsEngine, current_build
 
     ENGINE_IMPORT_ERROR: Exception | None = None
 except Exception as exc:  # pragma: no cover - actionable runtime state
@@ -134,13 +134,17 @@ def scenario_changed() -> None:
     update_location(scenario=scenario, payment_id=None)
 
 
-@st.cache_resource(show_spinner=False)
-def get_engine() -> Any:
-    """Build the cached in-memory snapshot and canonical SQL marts."""
+@st.cache_resource(show_spinner=False, max_entries=1)
+def get_engine(release: str) -> Any:
+    """Build the in-memory snapshot and SQL marts, once per release.
+
+    Streamlit Cloud loads a new release without restarting, so an engine cached
+    without its release would go on serving the previous one.
+    """
 
     if AnalyticsEngine is None:
         raise RuntimeError("The canonical analytics engine could not be imported.")
-    return AnalyticsEngine(repo_root=None)
+    return AnalyticsEngine(repo_root=None, build_sha=release)
 
 
 def engine_metadata(engine: Any) -> dict[str, Any]:
@@ -921,7 +925,7 @@ if ENGINE_IMPORT_ERROR is not None:
 
 try:
     with st.spinner("Building the synthetic settlement snapshot"):
-        analytics = get_engine()
+        analytics = get_engine(current_build(PROJECT_DIR))
 except Exception as exc:  # pragma: no cover - deployment-dependent
     st.error(
         "The workbench could not build its in-memory SQL snapshot. "
