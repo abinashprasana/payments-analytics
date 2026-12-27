@@ -84,7 +84,7 @@ Amounts, categories, timing and error rates follow published card payment statis
 |---|---|---|
 | 📖 [Walkthrough](https://abinashprasana.github.io/payments-analytics/) | Tells the investigation, with the SQL behind every number | GitHub Pages, with a [copy on Vercel](https://payments-analytics-kappa.vercel.app/) |
 | 🧭 [Workbench](https://abinashprasana-payments-analytics-dashboardapp-mrsz1m.streamlit.app/) | Lets you triage any of the four days and trace a payment | Streamlit Community Cloud, in-memory DuckDB |
-| 🤖 Ask Claude (MCP) | Answers plain-English questions through the same queries | Your own machine |
+| 🤖 Ask Claude (MCP) | Answers plain-English questions through the same queries | Render's free plan, or your own machine |
 | ✅ Engine check | Proves DuckDB and PostgreSQL agree | GitHub Actions, on every push |
 
 The GitHub Pages site and the workbench both show their dataset version and build, so you can see they come from the same release.
@@ -146,7 +146,19 @@ Every view has its own link (`?view=&scenario=&payment_id=`), so the walkthrough
 
 ## 🤖 Ask Claude (MCP)
 
-The same queries are available to Claude through a read-only [MCP](https://modelcontextprotocol.io) server. From the repository root, with [uv](https://docs.astral.sh/uv/) installed:
+The same queries are available to Claude through a read-only [MCP](https://modelcontextprotocol.io) server at this address:
+
+```text
+https://settlement-gap-mcp.onrender.com/mcp
+```
+
+In Claude, open Settings, Connectors, Add custom connector, and paste it. In Claude Code:
+
+```bash
+claude mcp add --transport http settlement-gap https://settlement-gap-mcp.onrender.com/mcp
+```
+
+This runs on a free server that sleeps when nobody uses it, so the first call can take up to a minute. To run it on your own machine instead, use [uv](https://docs.astral.sh/uv/) from the repository root:
 
 ```bash
 claude mcp add settlement-gap -- uv --directory ./mcp_server run settlement-gap-mcp
@@ -163,11 +175,11 @@ Then ask something like *"why was payment 562175 flagged?"*
 Claude can't write SQL here or change anything. Unknown queries and extra arguments are refused, every call is logged, and a test pins the tool definitions so they can't change unnoticed.
 
 <details>
-<summary>Claude Desktop, and running it over HTTP</summary>
+<summary>Claude Desktop with a local copy, and running it over HTTP</summary>
 
 <br/>
 
-For Claude Desktop, add it to `claude_desktop_config.json` with an absolute path (on Windows, escape the backslashes, as in `D:\\path\\to\\payments-analytics\\mcp_server`):
+To use a local copy in Claude Desktop, add it to `claude_desktop_config.json` with an absolute path (on Windows, escape the backslashes, as in `D:\\path\\to\\payments-analytics\\mcp_server`):
 
 ```json
 {
@@ -180,7 +192,7 @@ For Claude Desktop, add it to `claude_desktop_config.json` with an absolute path
 }
 ```
 
-`uv run settlement-gap-mcp-http` serves the same tools over HTTP on `http://127.0.0.1:8000/mcp`. The repository can also host it for free: [`docs/deployment.md`](docs/deployment.md) has the steps and the limits.
+`uv run settlement-gap-mcp-http` serves the same tools over HTTP on `http://127.0.0.1:8000/mcp`. [`docs/deployment.md`](docs/deployment.md) covers how the public copy is hosted and its limits.
 
 </details>
 

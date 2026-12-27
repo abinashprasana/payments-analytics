@@ -24,14 +24,20 @@ PostgreSQL remains the documented local, production-shaped runtime. CI starts an
 
 ## Ask Claude: MCP server
 
-The MCP server runs on your own machine over stdio, as the README shows. The repository can also host it for free on Render, from [`render.yaml`](../render.yaml), so Claude can reach it at a public address. It serves the same three tools over stateless Streamable HTTP at `/mcp`, answers a health check at `/healthz`, and shows a short page to anyone who opens the address in a browser.
+The MCP server is public at:
 
-**Whether it is hosted is one setting in each app:** `mcpUrl` in [`site/src/lib/config.ts`](../site/src/lib/config.ts) and `MCP_PUBLIC_URL` in [`dashboard/app.py`](../dashboard/app.py). Both are empty while there is no hosted copy, and the apps then show the local command. Fill them in only once the address answers, so no page offers a dead one.
+<https://settlement-gap-mcp.onrender.com/mcp>
 
-### Create it
+It runs on Render's free plan, from [`render.yaml`](../render.yaml), and also runs on your own machine over stdio, as the README shows. The public copy serves the same three tools over stateless Streamable HTTP at `/mcp`, answers a health check at `/healthz`, and shows a short page to anyone who opens the address in a browser.
+
+**Whether it is hosted is one setting in each app:** `mcpUrl` in [`site/src/lib/config.ts`](../site/src/lib/config.ts) and `MCP_PUBLIC_URL` in [`dashboard/app.py`](../dashboard/app.py). Both hold the address above. If it is ever taken down, empty them and the apps show the local command, so no page offers a dead one.
+
+### How it was created
+
+To host your own copy:
 
 1. In the [Render dashboard](https://dashboard.render.com), choose **New**, then **Blueprint**.
-2. Choose **Connect** beside this repository, give the Blueprint a name and keep the branch as `main`.
+2. Choose **Connect** beside the repository, or paste its address under **Public Git Repository**. Give the Blueprint a name and keep the branch as `main`.
 3. Render reads `render.yaml` and lists one free web service, `settlement-gap-mcp`. Choose **Deploy Blueprint**.
 4. The build takes a few minutes. It is done when the service says **Live**.
 5. Open the address at the top of the service page. It should say "This is a read-only MCP server".
@@ -42,7 +48,7 @@ The MCP server runs on your own machine over stdio, as the README shows. The rep
 
 - Render gives each workspace 750 free hours a month, shared by all its free web services. If they run out, every free service stops until the next month. A sleeping service uses none, so this one should be left to sleep. Don't ping it to keep it awake.
 - With a payment card on file, Render bills for bandwidth or build minutes beyond the included amount. Without one it pauses the services instead. If a card is on file, set a spend limit under Billing.
-- After that, Render redeploys only when GitHub's checks pass on `main` (`autoDeployTrigger: checksPass`) and a file the server reads has changed (`buildFilter`).
+- This copy was connected by its public address, so Render has no access to the GitHub account and doesn't redeploy on its own. After a change to the server or the dataset, wait for GitHub's checks, then choose **Manual Deploy**, **Deploy latest commit**. If the repository is connected through GitHub instead, `render.yaml` redeploys only when the checks pass and a file the server reads has changed.
 
 ### What it does on a small machine
 

@@ -19,9 +19,12 @@ export const publicConfig = {
     process.env.NEXT_PUBLIC_WORKBENCH_URL ??
       "https://abinashprasana-payments-analytics-dashboardapp-mrsz1m.streamlit.app/",
   ),
-  // The hosted MCP server. Empty means it isn't hosted, and the page shows how to
-  // run it locally. Fill it in only once the address answers (docs/deployment.md).
-  mcpUrl: stripTrailingSlash(process.env.NEXT_PUBLIC_MCP_URL ?? ""),
+  // The hosted MCP server (docs/deployment.md). Set it to empty if the server is ever
+  // taken down, and the page shows how to run it locally instead.
+  mcpUrl: stripTrailingSlash(
+    process.env.NEXT_PUBLIC_MCP_URL ??
+      "https://settlement-gap-mcp.onrender.com/mcp",
+  ),
   repositoryUrl: stripTrailingSlash(
     process.env.NEXT_PUBLIC_REPOSITORY_URL ??
       "https://github.com/abinashprasana/payments-analytics",

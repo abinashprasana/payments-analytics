@@ -78,9 +78,9 @@ REPOSITORY_URL = os.getenv(
     "REPOSITORY_URL",
     "https://github.com/abinashprasana/payments-analytics",
 ).strip()
-# The hosted MCP server. Empty means it isn't hosted, and the catalog shows how to
-# run it locally. Fill it in only once the address answers (docs/deployment.md).
-MCP_PUBLIC_URL = os.getenv("MCP_PUBLIC_URL", "").strip()
+# The hosted MCP server (docs/deployment.md). Set it to empty if the server is ever
+# taken down, and the catalog shows how to run it locally instead.
+MCP_PUBLIC_URL = os.getenv("MCP_PUBLIC_URL", "https://settlement-gap-mcp.onrender.com/mcp").strip()
 
 st.set_page_config(
     page_title="Settlement Operations Workbench",
