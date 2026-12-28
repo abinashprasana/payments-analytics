@@ -168,6 +168,10 @@ claude mcp add settlement-gap -- uv --directory ./mcp_server run settlement-gap-
 
 Then ask something like *"why was payment 562175 flagged?"*
 
+<img src="docs/images/ask-claude.webp" alt="Claude answering why payment 562175 was flagged. It used the trace payment tool and found that the settlement is missing: CAD 199.04 was due on 6 December 2024 and was 35 days overdue on 10 January 2025" width="760">
+
+*A real answer from Claude, using the public server.*
+
 | Tool | What it does |
 |---|---|
 | `list_queries` | Lists the queries and what each one accepts |
