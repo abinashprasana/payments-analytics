@@ -158,7 +158,9 @@ In Claude, open Settings, Connectors, Add custom connector, and paste it. In Cla
 claude mcp add --transport http settlement-gap https://settlement-gap-mcp.onrender.com/mcp
 ```
 
-This runs on a free server that sleeps when nobody uses it, so the first call can take up to a minute. To run it on your own machine instead, use [uv](https://docs.astral.sh/uv/) from the repository root:
+This runs on a free server that sleeps when nobody uses it, so the first call can take up to a minute. If connecting fails, open the address in your browser, wait for the page to load, then connect again.
+
+To run it on your own machine instead, use [uv](https://docs.astral.sh/uv/) from the repository root:
 
 ```bash
 claude mcp add settlement-gap -- uv --directory ./mcp_server run settlement-gap-mcp

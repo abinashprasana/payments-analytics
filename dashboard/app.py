@@ -926,7 +926,8 @@ def render_catalog_view(engine: Any, metadata: Mapping[str, Any]) -> None:
             st.caption(
                 "This runs on a free server that sleeps when nobody uses it, so the first "
                 "call can take up to a minute. In Claude, open Settings, Connectors, Add "
-                "custom connector, and paste the address."
+                "custom connector, and paste the address. If connecting fails, open the address "
+                "in your browser, wait for the page to load, then connect again."
             )
         else:
             st.code("claude mcp add settlement-gap -- uv --directory ./mcp_server run settlement-gap-mcp", language=None)

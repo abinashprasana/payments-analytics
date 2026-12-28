@@ -417,7 +417,7 @@ export default function Home() {
                 </div>
                 <p className="mcp-endpoint__status" aria-live="polite" data-copy-status />
                 <small>{mcpUrl
-                  ? "This runs on a free server that sleeps when nobody uses it, so the first call can take up to a minute."
+                  ? "This runs on a free server that sleeps when nobody uses it, so the first call can take up to a minute. If connecting fails, open the address in your browser, wait for the page to load, then connect again."
                   : <>It runs on your own machine. Clone the <a href={publicConfig.repositoryUrl} target="_blank" rel="noreferrer">repository</a>, install <a href="https://docs.astral.sh/uv/" target="_blank" rel="noreferrer">uv</a>, then run this from the project folder.</>}</small>
                 <details className="reveal-details">
                   <summary>{mcpUrl ? "How to connect" : "Using Claude Desktop instead"}</summary>
